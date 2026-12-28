@@ -1,0 +1,4 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {routeLanguage,pairKey,paneText,asrFiles} from '../src/catalog.js';
+test('routes only confident chosen language',()=>{assert.equal(routeLanguage({ru:.8,es:.1,en:.1},['ru','es']),'ru');assert.equal(routeLanguage({ru:.49,es:.48},['ru','es']),null);assert.equal(routeLanguage({en:.8,ru:.1,es:.1},['ru','es']),null);});
+test('both sides see their own language in chronological order',()=>{const turns=[{source:'ru',text:'Привет',translation:'Hola'},{source:'es',text:'Gracias',translation:'Спасибо'}];assert.equal(paneText(turns,'ru'),'Привет\nСпасибо');assert.equal(paneText(turns,'es'),'Hola\nGracias');});
+test('pair install shared models deduplicated',()=>{assert.equal(pairKey('ru','es'),pairKey('es','ru'));assert.equal(asrFiles('ru','en').length,3);assert.equal(asrFiles('ru','es').length,4);});

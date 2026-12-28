@@ -1,0 +1,30 @@
+{
+  "name": "offline-interpreter",
+  "version": "0.1.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test",
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "sync": "cap sync",
+    "android": "cap add android",
+    "ios": "cap add ios",
+    "prebuild": "node scripts/vendor.mjs",
+    "predev": "node scripts/vendor.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "type": "module",
+  "dependencies": {
+    "@capacitor/android": "8.7.2",
+    "@capacitor/core": "8.7.2",
+    "@capacitor/ios": "8.7.2",
+    "@huggingface/transformers": "3.8.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.7.2",
+    "vite": "7.3.8"
+  }
+}

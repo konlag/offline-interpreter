@@ -1,0 +1,104 @@
+{
+  "ru-es": {
+    "repo": "Xenova/opus-mt-ru-es",
+    "revision": "9cb5fb9fae4d5c0c731dcc3ba74c4e0a87f15eb0",
+    "files": [
+      "config.json",
+      "generation_config.json",
+      "onnx/decoder_model_merged_quantized.onnx",
+      "onnx/decoder_model_quantized.onnx",
+      "onnx/decoder_with_past_model_quantized.onnx",
+      "onnx/encoder_model_quantized.onnx",
+      "quantize_config.json",
+      "special_tokens_map.json",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "vocab.json"
+    ]
+  },
+  "es-ru": {
+    "repo": "Xenova/opus-mt-es-ru",
+    "revision": "268ccd60bde3cabde17068d482ca6930512f1a85",
+    "files": [
+      "config.json",
+      "generation_config.json",
+      "onnx/decoder_model_merged_quantized.onnx",
+      "onnx/decoder_model_quantized.onnx",
+      "onnx/decoder_with_past_model_quantized.onnx",
+      "onnx/encoder_model_quantized.onnx",
+      "quantize_config.json",
+      "special_tokens_map.json",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "vocab.json"
+    ]
+  },
+  "ru-en": {
+    "repo": "Xenova/opus-mt-ru-en",
+    "revision": "afe8c6c738ec81b6d033fd8f44f9678a639a7c67",
+    "files": [
+      "config.json",
+      "generation_config.json",
+      "onnx/decoder_model_merged_quantized.onnx",
+      "onnx/decoder_model_quantized.onnx",
+      "onnx/decoder_with_past_model_quantized.onnx",
+      "onnx/encoder_model_quantized.onnx",
+      "quantize_config.json",
+      "special_tokens_map.json",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "vocab.json"
+    ]
+  },
+  "en-ru": {
+    "repo": "Xenova/opus-mt-en-ru",
+    "revision": "e050376e960175e8ddc5cff85025dc8436cddd68",
+    "files": [
+      "config.json",
+      "generation_config.json",
+      "onnx/decoder_model_merged_quantized.onnx",
+      "onnx/decoder_model_quantized.onnx",
+      "onnx/decoder_with_past_model_quantized.onnx",
+      "onnx/encoder_model_quantized.onnx",
+      "quantize_config.json",
+      "special_tokens_map.json",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "vocab.json"
+    ]
+  },
+  "es-en": {
+    "repo": "Xenova/opus-mt-es-en",
+    "revision": "eadfd7c658a9d8929ac3b8e996b68a68e2c7d480",
+    "files": [
+      "config.json",
+      "generation_config.json",
+      "onnx/decoder_model_merged_quantized.onnx",
+      "onnx/decoder_model_quantized.onnx",
+      "onnx/decoder_with_past_model_quantized.onnx",
+      "onnx/encoder_model_quantized.onnx",
+      "quantize_config.json",
+      "special_tokens_map.json",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "vocab.json"
+    ]
+  },
+  "en-es": {
+    "repo": "Xenova/opus-mt-en-es",
+    "revision": "4b002a4c7edd54a7ced58877258b87f7efd3f892",
+    "files": [
+      "config.json",
+      "generation_config.json",
+      "onnx/decoder_model_merged_quantized.onnx",
+      "onnx/decoder_model_quantized.onnx",
+      "onnx/decoder_with_past_model_quantized.onnx",
+      "onnx/encoder_model_quantized.onnx",
+      "quantize_config.json",
+      "special_tokens_map.json",
+      "tokenizer.json",
+      "tokenizer_config.json",
+      "vocab.json"
+    ]
+  }
+}

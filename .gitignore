@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.gradle/
+*.apk
+*.aab
+*.ipa
+.DS_Store
+
+public/vendor/ort/
