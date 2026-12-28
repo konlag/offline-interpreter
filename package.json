@@ -1,7 +1,7 @@
 {
   "name": "offline-interpreter",
   "version": "0.1.1",
-  "description": "",
+  "description": "A private-by-design, offline, face-to-face speech and text translator for Android and iOS.",
   "main": "index.js",
   "scripts": {
     "test": "node --test",
@@ -15,7 +15,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "UNLICENSED",
+  "license": "GPL-3.0-only",
   "type": "module",
   "dependencies": {
     "@capacitor/android": "8.7.2",
@@ -26,5 +26,9 @@
   "devDependencies": {
     "@capacitor/cli": "8.7.2",
     "vite": "7.3.8"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/konlag/offline-interpreter.git"
   }
 }

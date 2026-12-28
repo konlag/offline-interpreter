@@ -7,3 +7,12 @@ dist/
 .DS_Store
 
 public/vendor/ort/
+# Local signing and build credentials
+*.jks
+*.keystore
+*.p12
+*.pem
+.env
+.env.*
+local.properties
+third_party/tinyasr/**/target/

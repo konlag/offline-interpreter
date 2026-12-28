@@ -1,4 +1,10 @@
-# Offline Interpreter — 0.1.1 (development prototype)
+# Offline Interpreter
+
+**Offline face-to-face interpreter for Android and iOS.** Place a phone between two speakers; each sees their own language facing them. Speech recognition and translation run locally with TinyASR, TinyLID and OPUS-MT. The initial language pairs are Russian, Spanish and English.
+
+**[Download the Android preview](https://github.com/konlag/offline-interpreter/releases)** · GPL-3.0 · Experimental v0.1.1. An internet connection is needed once to download language models. No audio or conversation text is uploaded by the application.
+
+## О проекте
 
 Двусторонний мобильный переводчик для iOS/Android. Телефон лежит между
 собеседниками. Верхний текстовый блок и верхний селектор повёрнуты на 180°,
@@ -65,16 +71,23 @@ npx cap open ios
 - Стабильная локальная классификация фраз, энергопотребление, задержка.
   В шумных местах возможно ошибочное определение и требуется повтор фразы.
 
-## Лицензии и публикация
-TinyASR — GPL-3.0 (см. public/vendor/TINYASR-LICENSE.txt). Исходник и сборка
-WASM: https://github.com/dkaraush/tinyasr/tree/8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0/web .
-Перед публичным распространением следует определить совместимую лицензию
-всего приложения, обеспечить предоставление соответствующего исходного
-кода и проверить условия моделей и магазинов. Исходники пользователя
-пока остаются приватным прототипом; это не выбор лицензии для будущего релиза.
-OPUS-MT: https://github.com/Helsinki-NLP/OPUS-MT-train ;
-точные конверсии: https://huggingface.co/Xenova/opus-mt-ru-es ,
-https://huggingface.co/Xenova/opus-mt-es-ru .
+## Лицензия / License
+Код приложения опубликован под GNU GPL-3.0-only: [LICENSE](LICENSE).
+TinyASR (GPL-3.0-or-later с дополнительным разрешением) включён в исходниках
+в [third_party/tinyasr](third_party/tinyasr) на commit 8bdecc4d2bdd3eb53f3c7961372f8b102ea86dd0.
+Лицензии и источники зависимостей: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Модели загружаются непосредственно с указанных в каталоге репозиториев после
+явного запроса пользователя и не включены в APK.
+
+To rebuild the bundled single-thread TinyASR WASM from the corresponding source:
+
+```bash
+rustup target add wasm32-unknown-unknown
+(cd third_party/tinyasr/web/wasm && RUSTFLAGS="-C target-feature=+simd128" cargo build --release --target wasm32-unknown-unknown)
+cp third_party/tinyasr/web/wasm/target/wasm32-unknown-unknown/release/tinyasr_web.wasm public/vendor/tinyasr.wasm
+npm ci
+npm run build
+```
 
 ## Проверки прототипа
 - npm test: 3 модульных теста (маршрутизация, обе панели, повторное использование моделей).
