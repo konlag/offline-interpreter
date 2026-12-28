@@ -42,17 +42,26 @@ async function translator(from,to,download=false){
  const key=from+'-'+to;if(currentPair===key&&current)return current;
  if(current){await current.dispose();current=null;currentPair=null;}
  const m=models[key];if(!m)throw Error('Unsupported translation direction: '+key);
- env.allowRemoteModels=download;
+ env.allowRemoteModels=download;env.allowLocalModels=!download;
  try{current=await pipeline('translation',m.repo,{revision:m.revision,dtype:'q8',device:'wasm',local_files_only:!download,progress_callback:p=>{if(p.status==='progress')report(key+' · '+p.file+' · '+Math.round(p.progress||0)+'%');}});currentPair=key;return current;}
- finally{env.allowRemoteModels=false;}
+ finally{env.allowRemoteModels=false;env.allowLocalModels=true;}
 }
 async function install(a,b){
  if(!models[a+'-'+b]||!models[b+'-'+a])throw Error('Unsupported pair');
  for(const file of asrFiles(a,b)){report(file);await modelBytes(asrBase+file,true);}
  await boot();await loadAsr(a);await loadAsr(b);
- for(const [from,to] of [[a,b],[b,a]]){report(from+' → '+to);await translator(from,to,true);}
- // Force a fresh cache-only reload of each direction to verify install.
- for(const [from,to] of [[a,b],[b,a]]){if(current){await current.dispose();current=null;currentPair=null;}await translator(from,to,false);}
+ // Download the exact quantized OPUS-MT assets first. Inference is initialized lazily;
+ // installation does not allocate two large ONNX sessions.
+ for(const [from,to] of [[a,b],[b,a]]){
+  const m=models[from+'-'+to];
+  const needed=['config.json','generation_config.json','tokenizer.json','tokenizer_config.json','onnx/encoder_model_quantized.onnx','onnx/decoder_model_merged_quantized.onnx'];
+  for(const file of needed){
+   if(!m.files.includes(file))throw Error('Missing model asset: '+file);
+   const url='https://huggingface.co/'+m.repo+'/resolve/'+m.revision+'/'+file;
+   report(from+' → '+to+' · '+file);
+   if(!(await localCache.match(url))){const r=await fetch(url);if(!r.ok)throw Error('Download failed: '+r.status+' '+file);await localCache.put(url,r);}
+  }
+ }
  return true;
 }
 let queue=Promise.resolve();
