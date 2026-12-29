@@ -37,25 +37,30 @@ export function assessText(text,lang,contains){
  return {words:words.length,known,knownLetters,totalLetters,wrongScript,coverage:totalLetters?knownLetters/totalLetters:0};
 }
 
-// The acoustic classifier is not infallible on very short phrases or
-// accented speech. Require a clearly more natural alternate transcript;
-// do not choose one dictionary word over an equally plausible answer.
+// The acoustic classifier is not infallible on very short phrases or accented
+// speech, and neither is the text: on noise one decoder can stay silent while
+// the other invents a natural sentence. Text that agrees with the sound needs
+// little; text that contradicts it must be clearly the more natural one.
+const natural=(r,coverage,known=2)=>!!r&&!r.evidence.wrongScript&&r.evidence.coverage>=coverage&&r.evidence.known>=known&&r.evidence.knownLetters>=4;
 export function lexicalChoice(results,preferred,detected={}){
- const byLanguage=detected.scores||{};
  const candidates=results.filter(r=>r.text?.trim()).sort((a,b)=>b.evidence.coverage-a.evidence.coverage||b.evidence.known-a.evidence.known);
- const best=candidates[0],next=candidates[1],old=candidates.find(r=>r.lang===preferred);
+ const best=candidates[0],old=candidates.find(r=>r.lang===preferred);
  if(!best)return null;
- const quality=best.evidence;
- const gap=quality.coverage-(next?.evidence.coverage??0);
- const twoWords=quality.known>=2&&quality.knownLetters>=4;
- const singleSupported=quality.known===1&&quality.knownLetters>=4&&(byLanguage[best.lang]??0)>=.15;
- const compelling=quality.coverage>=.88&&!quality.wrongScript&&gap>=.35&&(twoWords||singleSupported);
- if(compelling)return best;
+ const gap=best.evidence.coverage-(candidates[1]?.evidence.coverage??0);
  // A strong DIRECT acoustic classification is still useful for names,
- // numbers and unfamiliar vocabulary. A weak decision requires natural
- // text and must not compete with an equally plausible other transcript.
- if(old&&detected.strong&&detected.lang===old.lang)return old;
- if(old&&detected.lang===old.lang&&detected.usable&&old.evidence.coverage>=.75&&
-    (byLanguage[old.lang]??0)>=.18&&(next?.lang===old.lang||!next||gap>=.20))return old;
- return null;
+ // numbers and unfamiliar vocabulary.
+ if(detected.strong&&old&&detected.lang===old.lang)return best!==old&&natural(best,.88)&&gap>=.35?best:old;
+ // Otherwise expect the language the sound favors, or that of the open phrase.
+ const expected=detected.leaning??preferred??null;
+ if(!expected)return natural(best,.65)&&gap>=.30?best:null;
+ if(best.lang===expected&&natural(best,.50))return best;
+ // Heavily accented Spanish scored at most about 0.2 for Russian, while real
+ // Russian scores well above that: only unsure sound can be overruled by text.
+ const unsure=(detected.scores?.[expected]??0)<.25;
+ if(best.lang!==expected&&unsure&&natural(best,.75)&&gap>=.40)return best;
+ const own=candidates.find(r=>r.lang===expected);
+ if(natural(own,.60,1))return own;
+ // A phrase opened on strong evidence may continue with names or foreign
+ // words. Keep it unless the sound now favors the other language.
+ return detected.supported&&own&&own===old&&natural(own,.30)?own:null;
 }

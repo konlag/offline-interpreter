@@ -90,9 +90,11 @@ function feedLive(pcm){
 async function startLiveSession(lang){
  if(live.session)throw Error('Attempted to open a second ASR session');
  const m=await loadAsr(lang),l=put(new TextEncoder().encode(lang+'\0')),err=x.tinyasr_alloc(512);
- try{live.session=x.tinyasr_session_new(m,l[0],x.tinyasr_clock(),1,0,err,512);if(!live.session)throw Error(str(err)||'Live ASR session failed');}
+ // Greedy, low_cpu: the draft refreshes less often, the final text is as
+ // accurate. Less speech is discarded now, so phones have more to decode.
+ try{live.session=x.tinyasr_session_new(m,l[0],x.tinyasr_clock(),1,1,err,512);if(!live.session)throw Error(str(err)||'Live ASR session failed');}
  finally{free(l);x.tinyasr_dealloc(err,512);}
- live.lang=lang;live.sessionId=++sessionSerial;live.transcript=emptyTranscript();live.audio=[];
+ live.lang=lang;live.sessionId=++sessionSerial;live.transcript=emptyTranscript();live.audio=[];live.supported=false;
  const actualPtr=x.tinyasr_session_lang(live.session),actual=actualPtr?str(actualPtr):null;
  if(actual!==lang){freeLiveSession('language-mismatch');throw Error('ASR session language mismatch: expected '+lang+', got '+actual);}
  trace('open',{session:live.sessionId,lang,actual});
@@ -105,7 +107,7 @@ async function decodeCandidate(lang,audio){
  const result=await recognize(audio,live.selected,lang);
  return evaluateTranscript(lang,result.text);
 }
-async function verifyPhrase(audio,preferred,text,detected){
+async function verifyPhrase(audio,preferred,text,detected,supported=false){
  const trials=[];
  if(preferred){
   // A streaming transcript may be incomplete; use the complete file
@@ -116,12 +118,13 @@ async function verifyPhrase(audio,preferred,text,detected){
    if(!text||decoded.evidence.coverage>=first.evidence.coverage)first=decoded;
   }
   trials.push(first);
-  // Clear, direct acoustic evidence plus a natural transcript needs no
+  // Sound that favors this language plus a natural transcript needs no
   // second ASR pass. Numbers/names may lack dictionary entries.
-  if(detected.strong&&detected.lang===preferred&&first.text&&first.evidence.coverage>=.80)return first;
+  const agrees=detected.strong?detected.lang===preferred:detected.leaning===preferred&&first.evidence.known>=2;
+  if(agrees&&first.text&&first.evidence.coverage>=.80)return first;
  }
  for(const lang of live.selected)if(!trials.some(r=>r.lang===lang))trials.push(await decodeCandidate(lang,audio));
- const picked=lexicalChoice(trials,preferred,detected);
+ const picked=lexicalChoice(trials,preferred,{...detected,supported});
  trace('verify',{lang:picked?.lang??null,alternatives:trials.map(r=>({lang:r.lang,coverage:r.evidence.coverage,known:r.evidence.known,words:r.evidence.words}))});
  return picked;
 }
@@ -134,15 +137,23 @@ async function publishPhrase(lang,text,audio){
  trace('phrase-language',{candidate:detected.candidate??detected.lang,lang,confidence:detected.confidence,top:detected.top,topConfidence:detected.topConfidence,scores:detected.scores,relatedScores:detected.relatedScores});
  const preferred=detected.strong?detected.lang:lang;
  if(preferred!==lang)text='';
- const result=await verifyPhrase(audio,preferred,text,detected);
+ const result=await verifyPhrase(audio,preferred,text,detected,live.supported&&preferred===lang);
  if(result?.text){
   if(result.lang!==lang)trace('reassign',{from:lang,lang:result.lang,reason:'final-verification'});
   live.completed.push({lang:result.lang,text:result.text});
  }else trace('unknown',{confidence:detected.confidence});
 }
+// The sound points to neither language: foreign names inside the phrase, or
+// other people in the background. Only natural text continues the phrase.
+async function confirmContinuation(lang,audio){
+ const {evidence}=await decodeCandidate(lang,audio);
+ return evidence.known>=2&&evidence.coverage>=.65;
+}
 async function verifyUnknown(audio,confidence,detected){
  if(shouldVerifyUnknown(detected)){
-  const result=await verifyPhrase(audio,detected.lang,null,detected);
+  // Start with the language the sound favors: if its text is natural, the
+  // second decoder is not needed.
+  const result=await verifyPhrase(audio,detected.lang??detected.leaning,null,detected);
   if(result?.text){live.completed.push({lang:result.lang,text:result.text});trace('phrase-reset',{lang:result.lang});return;}
  }
  trace('unknown',{confidence});
@@ -152,9 +163,10 @@ function discardLive(from,to){
  live.audio=[];live.transcript=emptyTranscript();
  trace('reassign',{from,lang:to,reason:'draft-classification'});
 }
-async function acceptLive(lang,pcm){
+async function acceptLive(lang,pcm,detected){
  if(live.session&&live.lang!==lang)throw Error('ASR routing owner mismatch');
  if(!live.session)await startLiveSession(lang);
+ if(detected?.lang===lang&&(detected.strong||detected.decisive))live.supported=true;
  const actualPtr=x.tinyasr_session_lang(live.session),actual=actualPtr?str(actualPtr):null;
  if(actual!==lang){freeLiveSession('language-mismatch');throw Error('ASR session language mismatch: expected '+lang+', got '+actual);}
 
@@ -199,10 +211,10 @@ function startTurn(turn,selected){
  live.window=new LanguageWindow({
   classify:pcm=>{
    const detected=classify(pcm,live.selected);
-   trace('detect',{candidate:detected.candidate??detected.lang,lang:detected.lang,confidence:detected.confidence,speech:detected.speech,speechSamples:detected.speechSamples,scores:detected.scores,relatedScores:detected.relatedScores,top:detected.top,topConfidence:detected.topConfidence,activeSession:live.sessionId});
+   trace('detect',{candidate:detected.candidate??detected.lang,lang:detected.lang,leaning:detected.leaning,confidence:detected.confidence,speech:detected.speech,speechSamples:detected.speechSamples,scores:detected.scores,relatedScores:detected.relatedScores,top:detected.top,topConfidence:detected.topConfidence,activeSession:live.sessionId});
    return detected;
   },
-  accept:acceptLive,finish:finishLive,discard:discardLive,
+  accept:acceptLive,finish:finishLive,discard:discardLive,confirm:confirmContinuation,
   // Unknown windows are discarded locally; never retain/replay their PCM.
   unknown:verifyUnknown
  });

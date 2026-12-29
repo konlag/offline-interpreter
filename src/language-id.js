@@ -14,8 +14,12 @@ export function decideLanguage(names,raw,restricted,selected,speechSamples){
  const weak=!!winner.lang&&seconds>=.50&&seconds<=1.60&&confidence>=.18&&gap>=.15&&relative>=.88
   &&!(top==='other'&&topConfidence>=.35)&&!(!selected.includes(top)&&topConfidence>=.70);
  const usable=strong||decisive||weak;
+ // Which of the two selected languages the sound favors, however high a third
+ // language scored. Never enough to open a decoder; enough to keep feeding the
+ // phrase that is already open and to settle two equally natural transcripts.
+ const leaning=winner.lang&&seconds>=.25&&confidence+runner>=.02&&relative>=.80?winner.lang:null;
  const relatedScores=Object.fromEntries(selected.map(lang=>[lang,restricted[names.indexOf(lang)]??0]));
- return {lang:usable?winner.lang:null,candidate:winner.lang,confidence,runner,relative,strong,decisive,usable,speech:speechSamples>0,speechSamples,top,topConfidence,scores:Object.fromEntries(scores.map(s=>[s.lang,s.prob])),relatedScores};
+ return {lang:usable?winner.lang:null,candidate:winner.lang,confidence,runner,relative,strong,decisive,usable,leaning,speech:speechSamples>0,speechSamples,top,topConfidence,scores:Object.fromEntries(scores.map(s=>[s.lang,s.prob])),relatedScores};
 }
 // A secondary decode is appropriate for actual speech whose classifier
 // is ambiguous. No automatic transcription of arbitrary near-zero noise.
@@ -23,5 +27,8 @@ export function shouldVerifyUnknown(d){
  if(!d?.speech||d.speechSamples<7200)return false;
  const direct=Object.values(d.scores||{}).reduce((a,b)=>a+b,0);
  const related=Math.max(0,...Object.values(d.relatedScores||{}));
- return direct>=.06||related>=.20;
+ // Faint evidence deserves a second opinion only when it points to one of the
+ // two languages and there is a second of speech for the decoders to judge by.
+ // On a noisy tail that points nowhere one decoder may invent a short phrase.
+ return direct>=.06||related>=.20||(!!d.leaning&&d.speechSamples>=16000);
 }
