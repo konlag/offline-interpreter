@@ -17,8 +17,9 @@ globalThis.indexedDB={open(){
 globalThis.fetch=async url=>new Response(await fs.readFile(new URL(url)));
 await import(pathToFileURL(root+'/dist/assets/'+workerName));
 let nextId=0;
+const lifecycle=[];
 function rpc(type,params={}){
- return new Promise((resolve,reject)=>{let id=++nextId;globalThis.postMessage=d=>{if(d.id===id)d.error?reject(new Error(d.error)):resolve(d.result);};globalThis.onmessage({data:{id,type,languages:['ru','es'],...params}});});
+ return new Promise((resolve,reject)=>{let id=++nextId;globalThis.postMessage=d=>{if(d.type==='speechTrace')lifecycle.push(d.event);if(d.id===id)d.error?reject(new Error(d.error)):resolve(d.result);};globalThis.onmessage({data:{id,type,languages:['ru','es'],...params}});});
 }
 const samples={};
 for(const s of ['ru1','es1','ru2','es2']){
@@ -47,3 +48,25 @@ for(const s of ['ru1','es1','ru2','es2'])mixed.push(...await feed(s,'mixed',fals
 const r=await rpc('streamFinish',{turn:'mixed'});mixed.push(...r.completed);
 assert.deepEqual(mixed.map(x=>x.lang),['ru','es','ru','es']);
 assert.ok(mixed.every(x=>x.text));console.log('mixed finish',mixed.map(x=>[x.lang,x.text]));
+
+// A missed finish or an explicit cancellation must release the old handle.
+await feed('ru1','abandoned',false);
+const afterAbandon=await feed('es1','replacement',true);
+assert.ok(afterAbandon.some(r=>r.lang==='es'&&r.text));
+await feed('ru1','cancelled',false);
+await rpc('streamCancel');
+
+// Audit the actual WASM session language, not only reconstructed JS output.
+let active=null,opened=0,closed=0;
+for(const e of lifecycle){
+ if(e.event==='open'){
+  assert.equal(active,null,'Opening while another Rust session is still live');
+  assert.equal(e.actual,e.lang,'Rust decoder language mismatch');active=e;opened++;
+ }else if(e.event==='close'){
+  assert.ok(active,'Closing without an active Rust session');
+  assert.equal(e.session,active.session,'Closed another session');
+  assert.equal(e.lang,active.lang);active=null;closed++;
+ }
+}
+assert.equal(active,null);assert.equal(opened,closed);
+console.log('WASM session lifecycle audit',JSON.stringify({opened,closed}));

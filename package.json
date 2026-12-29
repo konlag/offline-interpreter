@@ -1,6 +1,6 @@
 {
   "name": "offline-interpreter",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "A private-by-design, offline, face-to-face speech and text translator for Android and iOS.",
   "main": "index.js",
   "scripts": {

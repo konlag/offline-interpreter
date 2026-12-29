@@ -2,16 +2,16 @@ import {isTransientLocalError} from './offline-assets.js';
 // Each engine owns its own timeout and pending jobs. A failed translator
 // can be replaced without discarding speech recognition or model downloads.
 export class EngineRPC {
- constructor(makeWorker,onProgress=()=>{}){this.makeWorker=makeWorker;this.onProgress=onProgress;this.serial=0;this.pending=new Map();this.worker=null;}
+ constructor(makeWorker,onProgress=()=>{},onTrace=()=>{}){this.makeWorker=makeWorker;this.onProgress=onProgress;this.onTrace=onTrace;this.serial=0;this.pending=new Map();this.worker=null;}
  ensure(){
   if(this.worker)return;
   const w=this.worker=this.makeWorker();
-  w.onmessage=({data:d})=>{if(this.worker!==w)return;if(d.type==='progress'){this.onProgress(d.message);return;}const p=this.pending.get(d.id);if(!p)return;clearTimeout(p.timer);this.pending.delete(d.id);d.error?p.reject(Error(d.error)):p.resolve(d.result);};
+  w.onmessage=({data:d})=>{if(this.worker!==w)return;if(d.type==='progress'){this.onProgress(d.message);return;}if(d.type==='speechTrace'){this.onTrace(d.event);return;}const p=this.pending.get(d.id);if(!p)return;clearTimeout(p.timer);this.pending.delete(d.id);d.error?p.reject(Error(d.error)):p.resolve(d.result);};
   w.onerror=e=>{if(this.worker===w)this.reset(Error(e.message||'Engine worker failed'));};
   w.onmessageerror=()=>{if(this.worker===w)this.reset(Error('Engine worker message failed'));};
  }
  reset(error=Error('Engine restarted')){
-  const w=this.worker;this.worker=null;w?.terminate();
+  const w=this.worker;this.worker=null;w?.terminate();if(w)this.onTrace({event:'worker-reset'});
   for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(error);}
   this.pending.clear();
  }

@@ -10,3 +10,4 @@
 .message-speaker{flex:0 0 34px;min-height:34px;padding:5px;background:transparent;border-color:#456070;border-radius:8px}
 .message-speaker:active{background:#226854;color:white}
 @media(max-width:350px){.selector{grid-template-columns:minmax(0,1fr) repeat(4,37px);gap:3px;padding-inline:3px}.selector select{padding:5px;font-size:14px}}
+.speech-diagnostics{margin:12px 0;color:#b5d0d6}.speech-diagnostics summary{cursor:pointer;font-weight:650}.speech-diagnostics pre{max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:11px;padding:8px;background:#102330;border-radius:8px}

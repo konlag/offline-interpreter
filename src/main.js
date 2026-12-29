@@ -5,14 +5,15 @@ import {EngineRPC,TranslationRouter} from './rpc.js';
 import {createSpeechPlayer,installVoice,voiceInstalled} from './tts.js';
 import {voices} from './voice-catalog.js';
 const i18n={
-ru:{repair:'Проверить / восстановить',voiceModels:'Голосовые модели', autoOn:'Автоозвучивание включено',autoOff:'Автоозвучивание выключено',play:'Озвучить сообщение',voiceNeed:'Загрузите голосовую модель в настройках',speaking:'Озвучиваю',ttsError:'Ошибка озвучивания',voiceNote:'Голосовые модели скачиваются отдельно. Нажмите «Загрузить» для нужных языков.',settings:'Настройки',interface:'Язык интерфейса',models:'Языковые пары',install:'Загрузить',ready:'Загружено',close:'Закрыть',start:'Микрофон',stop:'Стоп',placeholder:'Напишите или произнесите фразу…',send:'Перевести',need:'Сначала загрузите языковую пару',unknown:'Язык не определён. Повторите фразу.',loading:'Загрузка моделей…',listening:'Слушаю',clear:'Очистить',offline:'Офлайн',error:'Ошибка',info:'Интернет нужен только для установки моделей. Разговор не сохраняется после закрытия приложения.'},
-es:{repair:'Verificar / reparar',voiceModels:'Modelos de voz',autoOn:'Lectura automática activada',autoOff:'Lectura automática desactivada',play:'Reproducir mensaje',voiceNeed:'Descargá el modelo de voz en Ajustes',speaking:'Reproduciendo',ttsError:'Error de voz',voiceNote:'Descargá los modelos de voz por separado para cada idioma.',settings:'Ajustes',interface:'Idioma de la interfaz',models:'Pares de idiomas',install:'Descargar',ready:'Instalado',close:'Cerrar',start:'Micrófono',stop:'Parar',placeholder:'Escribí o decí una frase…',send:'Traducir',need:'Descargá primero el par de idiomas',unknown:'Idioma no reconocido. Repetí la frase.',loading:'Descargando modelos…',listening:'Escuchando',clear:'Borrar',offline:'Sin conexión',error:'Error',info:'Solo se necesita internet para instalar modelos. La conversación no se guarda al cerrar la app.'},
-en:{repair:'Verify / repair',voiceModels:'Voice models',autoOn:'Automatic speech on',autoOff:'Automatic speech off',play:'Speak message',voiceNeed:'Download the voice model in Settings',speaking:'Speaking',ttsError:'Speech error',voiceNote:'Download voice models separately for each language.',settings:'Settings',interface:'Interface language',models:'Language pairs',install:'Download',ready:'Installed',close:'Close',start:'Microphone',stop:'Stop',placeholder:'Type or speak a phrase…',send:'Translate',need:'Download this language pair first',unknown:'Language uncertain. Please repeat.',loading:'Downloading models…',listening:'Listening',clear:'Clear',offline:'Offline',error:'Error',info:'Internet is needed only to install models. Conversations are not saved after closing the app.'}};
+ru:{diagnostic:'Диагностика распознавания',diagNote:'Локальный журнал языков и сессий, без аудио или текста. Open — открытие, close — освобождение сессии.',repair:'Проверить / восстановить',voiceModels:'Голосовые модели', autoOn:'Автоозвучивание включено',autoOff:'Автоозвучивание выключено',play:'Озвучить сообщение',voiceNeed:'Загрузите голосовую модель в настройках',speaking:'Озвучиваю',ttsError:'Ошибка озвучивания',voiceNote:'Голосовые модели скачиваются отдельно. Нажмите «Загрузить» для нужных языков.',settings:'Настройки',interface:'Язык интерфейса',models:'Языковые пары',install:'Загрузить',ready:'Загружено',close:'Закрыть',start:'Микрофон',stop:'Стоп',placeholder:'Напишите или произнесите фразу…',send:'Перевести',need:'Сначала загрузите языковую пару',unknown:'Язык не определён. Повторите фразу.',loading:'Загрузка моделей…',listening:'Слушаю',clear:'Очистить',offline:'Офлайн',error:'Ошибка',info:'Интернет нужен только для установки моделей. Разговор не сохраняется после закрытия приложения.'},
+es:{diagnostic:'Diagnóstico de reconocimiento',diagNote:'Registro local de idiomas y sesiones, sin audio ni texto. Open — apertura, close — liberación.',repair:'Verificar / reparar',voiceModels:'Modelos de voz',autoOn:'Lectura automática activada',autoOff:'Lectura automática desactivada',play:'Reproducir mensaje',voiceNeed:'Descargá el modelo de voz en Ajustes',speaking:'Reproduciendo',ttsError:'Error de voz',voiceNote:'Descargá los modelos de voz por separado para cada idioma.',settings:'Ajustes',interface:'Idioma de la interfaz',models:'Pares de idiomas',install:'Descargar',ready:'Instalado',close:'Cerrar',start:'Micrófono',stop:'Parar',placeholder:'Escribí o decí una frase…',send:'Traducir',need:'Descargá primero el par de idiomas',unknown:'Idioma no reconocido. Repetí la frase.',loading:'Descargando modelos…',listening:'Escuchando',clear:'Borrar',offline:'Sin conexión',error:'Error',info:'Solo se necesita internet para instalar modelos. La conversación no se guarda al cerrar la app.'},
+en:{diagnostic:'Recognition diagnostics',diagNote:'Local language and session log, no audio or text. Open starts a session; close releases it.',repair:'Verify / repair',voiceModels:'Voice models',autoOn:'Automatic speech on',autoOff:'Automatic speech off',play:'Speak message',voiceNeed:'Download the voice model in Settings',speaking:'Speaking',ttsError:'Speech error',voiceNote:'Download voice models separately for each language.',settings:'Settings',interface:'Interface language',models:'Language pairs',install:'Download',ready:'Installed',close:'Close',start:'Microphone',stop:'Stop',placeholder:'Type or speak a phrase…',send:'Translate',need:'Download this language pair first',unknown:'Language uncertain. Please repeat.',loading:'Downloading models…',listening:'Listening',clear:'Clear',offline:'Offline',error:'Error',info:'Internet is needed only to install models. Conversations are not saved after closing the app.'}};
 
 function read(key,def){try{return JSON.parse(localStorage.getItem(key))??def;}catch{return def;}}
 let ui=read('ui','ru'),selected=read('languages',['es','ru']),installed=read('installed',[]);
 let turns=[],drafts=['',''],liveDraft=null,uncertain=null,listening=false,starting=false,busy=0,epoch=0,micSerial=0;
 let asrQueue=Promise.resolve();
+let speechTrace=[];
 let speechAuto=read('speechAuto',false)===true,installedVoices=[];
 if(!i18n[ui])ui='ru';if(selected.length!==2||!selected.every(v=>v in languages)||selected[0]===selected[1])selected=['es','ru'];
 const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v)),t=k=>i18n[ui][k];
@@ -43,7 +44,23 @@ async function refreshVoices(){
 }
 
 function onProgress(message){setStatus(message);document.querySelector('#download-status')?.replaceChildren(message);}
-const speechEngine=new EngineRPC(()=>new Worker(new URL('./engine.worker.js',import.meta.url),{type:'module'}),onProgress);
+function renderSpeechTrace(){
+ const field=document.querySelector('#speech-trace');
+ if(!field)return;
+ field.textContent=speechTrace.map(e=>{
+  const time=e.time;
+  if(e.event==='detect')return time+' detect '+(e.candidate||'—')+' '+(Number.isFinite(e.confidence)?e.confidence.toFixed(2):'—')+' → '+(e.lang||'?')+' active #'+(e.activeSession??'—');
+  if(e.event==='open'||e.event==='close')return time+' '+e.event+' #'+e.session+' '+e.lang+(e.actual?' actual='+e.actual:'')+(e.reason?' '+e.reason:'');
+  return time+' '+e.event;
+ }).join('\n');
+ field.scrollTop=field.scrollHeight;
+}
+function addSpeechTrace(event){
+ speechTrace.push({...event,time:new Date().toLocaleTimeString('en-GB',{hour12:false})});
+ if(speechTrace.length>80)speechTrace.splice(0,speechTrace.length-80);
+ renderSpeechTrace();
+}
+const speechEngine=new EngineRPC(()=>new Worker(new URL('./engine.worker.js',import.meta.url),{type:'module'}),onProgress,addSpeechTrace);
 const mt=new TranslationRouter(()=>new EngineRPC(()=>new Worker(new URL('./translator.worker.js',import.meta.url),{type:'module'}),onProgress));
 function call(type,args={},transfer=[]){return speechEngine.call(type,args,transfer,type==='install'?600000:90000);}
 const loaded=()=>installed.includes(pairKey(...selected));
@@ -84,7 +101,7 @@ function updateButtons(){app.querySelectorAll('.auto-speaker').forEach(b=>{b.inn
 function clearConversation(){
  // A clear must invalidate asynchronous results; model caches and settings
  // are deliberately untouched, and a listening microphone can stay running.
- epoch++;player.clear();turns=[];drafts=['',''];liveDraft=null;uncertain=null;busy=0;mic.discard();speechEngine.reset(Error('Conversation cleared'));mt.reset();asrQueue=Promise.resolve();
+ epoch++;player.clear();speechTrace=[];renderSpeechTrace();turns=[];drafts=['',''];liveDraft=null;uncertain=null;busy=0;mic.discard();speechEngine.reset(Error('Conversation cleared'));mt.reset();asrQueue=Promise.resolve();
  for(let i=0;i<2;i++){const field=document.querySelector('#input'+i);if(field)field.value='';}
  updateHistory();updateButtons();setStatus(listening?t('listening'):loaded()?t('offline'):t('need'));
 }
@@ -143,7 +160,7 @@ async function toggleMic(side){
 }
 function openSettings(){
  if(busy>0||starting)return;player.clear();if(listening)void stopMic();
- settings.innerHTML='<h2>'+t('settings')+'</h2><label>'+t('interface')+'<select id="ui">'+options(ui)+'</select></label><h3>'+t('models')+'</h3><p class="note">'+t('info')+'</p><div id="pairs"></div><h3>'+t('voiceModels')+'</h3><p class="note">'+t('voiceNote')+'</p><div id="voices"></div><p id="download-status" role="status"></p><button id="clear">'+t('clear')+'</button><button id="close">'+t('close')+'</button>';
+ settings.innerHTML='<h2>'+t('settings')+'</h2><label>'+t('interface')+'<select id="ui">'+options(ui)+'</select></label><h3>'+t('models')+'</h3><p class="note">'+t('info')+'</p><div id="pairs"></div><h3>'+t('voiceModels')+'</h3><p class="note">'+t('voiceNote')+'</p><div id="voices"></div><p id="download-status" role="status"></p><details class="speech-diagnostics"><summary>'+t('diagnostic')+'</summary><p class="note">'+t('diagNote')+'</p><pre id="speech-trace"></pre></details><button id="clear">'+t('clear')+'</button><button id="close">'+t('close')+'</button>';
  document.querySelector('#ui').onchange=e=>{ui=e.target.value;save('ui',ui);render();openSettings();};
  const pairs=document.querySelector('#pairs');for(const p of [['ru','es'],['ru','en'],['es','en']]){
   const row=document.createElement('div');row.className='pack';const label=document.createElement('span');label.textContent=languages[p[0]]+' ↔ '+languages[p[1]];
@@ -165,6 +182,7 @@ function openSettings(){
   };
   row.append(label,b);voiceRows.append(row);
  }
+ renderSpeechTrace();
  document.querySelector('#clear').onclick=()=>{clearConversation();settings.close();};document.querySelector('#close').onclick=()=>settings.close();if(!settings.open)settings.showModal();
 }
 render();void refreshVoices().catch(e=>setStatus(t('ttsError')+': '+e.message));

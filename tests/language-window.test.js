@@ -34,3 +34,35 @@ test('final short phrase is independently classified and flushed',async()=>{
  await worker.push(pcm(2,2));assert.equal(events.length,0);await worker.push(null,true);
  assert.deepEqual(events,[['accept','es',[2,2]],['finish']]);
 });
+test('a weak contradictory language closes the old session before further classification',async()=>{
+ const {worker,events}=fixture(audio=>({lang:audio[0]===1?'ru':'es',confidence:audio[0]===1?.95:.49,speech:true}));
+ await worker.push(pcm(4,1));
+ await worker.push(pcm(4,2));
+ assert.equal(worker.lang,null);
+ assert.deepEqual(events,[['accept','ru',[1,1,1,1]],['finish']]);
+ // Two consistent weak decisions with more pending audio confirm
+ // the new language instead of feeding it to the previous owner.
+ await worker.push(pcm(4,2));await worker.push(null,true);
+ assert.deepEqual(events,[['accept','ru',[1,1,1,1]],['finish'],['accept','es',[2,2,2,2,2,2,2,2]],['finish']]);
+});
+test('a single weak contradictory final fragment is not forced into the old language',async()=>{
+ const {worker,events}=fixture(audio=>({lang:audio[0]===1?'ru':'es',confidence:audio[0]===1?.95:.49,speech:true}));
+ await worker.push(pcm(4,1));await worker.push(pcm(2,2),true);
+ assert.deepEqual(events,[['accept','ru',[1,1,1,1]],['finish'],['unknown',[2,2]]]);
+});
+test('routing owner clears before async finalization, even when finalization throws',async()=>{
+ let worker;
+ worker=new LanguageWindow({minSamples:4,maxSamples:8,classify:()=>({lang:'ru',confidence:1,speech:true}),accept:async()=>{},finish:async()=>{assert.equal(worker.lang,null);throw Error('finish failed')},unknown:async()=>{}});
+ await worker.push(pcm(4,1));await assert.rejects(worker.push(null,true),/finish failed/);assert.equal(worker.lang,null);
+});
+test('finishing without new audio is not a second language confirmation',async()=>{
+ const {worker,events}=fixture(audio=>({lang:audio[0]===1?'ru':'es',confidence:audio[0]===1?.95:.49,speech:true}));
+ await worker.push(pcm(4,1));await worker.push(pcm(4,2));
+ await worker.push(null,true);
+ assert.deepEqual(events,[['accept','ru',[1,1,1,1]],['finish'],['unknown',[2,2,2,2]]]);
+});
+test('a short low-confidence opposite-language candidate is kept uncertain, not decoded in the old session',async()=>{
+ const {worker,events}=fixture(audio=>audio[0]===1?{lang:'ru',candidate:'ru',confidence:.95,speech:true}:{lang:null,candidate:'es',confidence:.046,speech:true});
+ await worker.push(pcm(4,1));await worker.push(pcm(2,2),true);
+ assert.deepEqual(events,[['accept','ru',[1,1,1,1]],['finish'],['unknown',[2,2]]]);
+});
