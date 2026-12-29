@@ -4,6 +4,7 @@ import {Microphone} from './audio.js';
 import {EngineRPC,TranslationRouter} from './rpc.js';
 import {createSpeechPlayer,installVoice,voiceInstalled} from './tts.js';
 import {voices} from './voice-catalog.js';
+import {FarSideKeyboard} from './keyboard.js';
 const i18n={
 ru:{diagnostic:'Диагностика распознавания',diagNote:'Локальный журнал языков и сессий, без аудио или текста. Open — открытие, close — освобождение сессии.',repair:'Проверить / восстановить',voiceModels:'Голосовые модели', autoOn:'Автоозвучивание включено',autoOff:'Автоозвучивание выключено',play:'Озвучить сообщение',voiceNeed:'Загрузите голосовую модель в настройках',speaking:'Озвучиваю',ttsError:'Ошибка озвучивания',voiceNote:'Голосовые модели скачиваются отдельно. Нажмите «Загрузить» для нужных языков.',settings:'Настройки',interface:'Язык интерфейса',models:'Языковые пары',install:'Загрузить',ready:'Загружено',close:'Закрыть',start:'Микрофон',stop:'Стоп',placeholder:'Напишите или произнесите фразу…',send:'Перевести',need:'Сначала загрузите языковую пару',unknown:'Язык не определён. Повторите фразу.',loading:'Загрузка моделей…',listening:'Слушаю',clear:'Очистить',offline:'Офлайн',error:'Ошибка',info:'Интернет нужен только для установки моделей. Разговор не сохраняется после закрытия приложения.'},
 es:{diagnostic:'Diagnóstico de reconocimiento',diagNote:'Registro local de idiomas y sesiones, sin audio ni texto. Open — apertura, close — liberación.',repair:'Verificar / reparar',voiceModels:'Modelos de voz',autoOn:'Lectura automática activada',autoOff:'Lectura automática desactivada',play:'Reproducir mensaje',voiceNeed:'Descargá el modelo de voz en Ajustes',speaking:'Reproduciendo',ttsError:'Error de voz',voiceNote:'Descargá los modelos de voz por separado para cada idioma.',settings:'Ajustes',interface:'Idioma de la interfaz',models:'Pares de idiomas',install:'Descargar',ready:'Instalado',close:'Cerrar',start:'Micrófono',stop:'Parar',placeholder:'Escribí o decí una frase…',send:'Traducir',need:'Descargá primero el par de idiomas',unknown:'Idioma no reconocido. Repetí la frase.',loading:'Descargando modelos…',listening:'Escuchando',clear:'Borrar',offline:'Sin conexión',error:'Error',info:'Solo se necesita internet para instalar modelos. La conversación no se guarda al cerrar la app.'},
@@ -14,6 +15,7 @@ let ui=read('ui','ru'),selected=read('languages',['es','ru']),installed=read('in
 let turns=[],drafts=['',''],liveDraft=null,uncertain=null,listening=false,starting=false,busy=0,epoch=0,micSerial=0;
 let asrQueue=Promise.resolve();
 let speechTrace=[];
+let farKeyboard=null;
 let speechAuto=read('speechAuto',false)===true,installedVoices=[];
 if(!i18n[ui])ui='ru';if(selected.length!==2||!selected.every(v=>v in languages)||selected[0]===selected[1])selected=['es','ru'];
 const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v)),t=k=>i18n[ui][k];
@@ -67,15 +69,19 @@ const loaded=()=>installed.includes(pairKey(...selected));
 const options=(value,exclude)=>Object.entries(languages).filter(([k])=>k!==exclude).map(([k,v])=>'<option value="'+k+'"'+(k===value?' selected':'')+'>'+v+'</option>').join('');
 const eraser='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 14 9-9a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8L13 19H9L4 14Z"/><path d="m9 9 8 8M12 19h9"/></svg>';
 const speakerIcon=(muted=false)=>'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3Z"/>'+(muted?'<path d="m16 9 5 6m0-6-5 6"/>':'<path d="M16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>')+'</svg>';
-function pane(i){return '<section class="pane '+(i===0?'up':'')+'" aria-label="'+languages[selected[i]]+'"><div class="history" id="history'+i+'" aria-live="polite"></div><form data-side="'+i+'"><textarea rows="2" id="input'+i+'" placeholder="'+i18n[selected[i]].placeholder+'"></textarea><button class="send" type="submit" aria-label="'+t('send')+'">↑</button></form></section>';}
+function pane(i){return '<section class="pane '+(i===0?'up':'')+'" aria-label="'+languages[selected[i]]+'"><div class="history" id="history'+i+'" aria-live="polite"></div><form data-side="'+i+'"><textarea rows="2" id="input'+i+'" '+(i===0?'readonly inputmode="none"':'')+' placeholder="'+i18n[selected[i]].placeholder+'"></textarea><button class="send" type="submit" aria-label="'+t('send')+'">↑</button></form>'+(i===0?'<div id="far-keyboard" class="far-keyboard" role="group" hidden></div>':'')+'</section>';}
 function selector(i){return '<section class="selector '+(i===0?'up':'')+'"><select aria-label="'+t('interface')+' '+(i+1)+'" data-lang="'+i+'">'+options(selected[i],selected[1-i])+'</select><button type="button" class="mic" aria-label="'+t('start')+'">🎙</button><button type="button" class="erase" aria-label="'+t('clear')+'" title="'+t('clear')+'">'+eraser+'</button><button type="button" class="auto-speaker" aria-pressed="false">'+speakerIcon(true)+'</button><button type="button" class="gear" aria-label="'+t('settings')+'">⚙</button></section>';}
 function render(){
+ farKeyboard?.close();
  app.innerHTML=pane(0)+selector(0)+selector(1)+pane(1);
  for(let i=0;i<2;i++){
   const input=document.querySelector('#input'+i);input.value=drafts[i];input.addEventListener('input',()=>drafts[i]=input.value);
   document.querySelector('[data-lang="'+i+'"]').addEventListener('change',async e=>{const lang=e.target.value;if(listening)await stopMic(false);clearConversation();selected[i]=lang;save('languages',selected);if(speechAuto&&!autoReady())setSpeechAuto(false);render();});
  }
- app.querySelectorAll('form').forEach(f=>f.addEventListener('submit',e=>{e.preventDefault();unlockSpeech();const i=+f.dataset.side,text=drafts[i].trim();if(!text)return;if(!loaded()){openSettings();return;}drafts[i]='';document.querySelector('#input'+i).value='';void translateTurn(selected[i],text,epoch);}));
+ const topInput=document.querySelector('#input0'),topForm=topInput.closest('form');
+ farKeyboard=new FarSideKeyboard({container:document.querySelector('#far-keyboard'),input:topInput,app,lang:selected[0],onChange:value=>drafts[0]=value,onSubmit:()=>typeof topForm.requestSubmit==='function'?topForm.requestSubmit():topForm.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))});
+ document.querySelector('#input1').addEventListener('focus',()=>farKeyboard?.close());
+ app.querySelectorAll('form').forEach(f=>f.addEventListener('submit',e=>{e.preventDefault();unlockSpeech();const i=+f.dataset.side,text=drafts[i].trim();if(i===0)farKeyboard?.close();if(!text)return;if(!loaded()){openSettings();return;}drafts[i]='';const input=document.querySelector('#input'+i);input.value='';input.setSelectionRange(0,0);void translateTurn(selected[i],text,epoch);}));
  app.querySelectorAll('.gear').forEach(b=>b.onclick=openSettings);app.querySelectorAll('.mic').forEach((b,i)=>b.onclick=()=>toggleMic(i));app.querySelectorAll('.erase').forEach(b=>b.onclick=clearConversation);app.querySelectorAll('.auto-speaker').forEach(b=>b.onclick=toggleSpeechAuto);
  updateHistory();setStatus(loaded()?t('offline'):t('need'));updateButtons();
 }
@@ -101,7 +107,7 @@ function updateButtons(){app.querySelectorAll('.auto-speaker').forEach(b=>{b.inn
 function clearConversation(){
  // A clear must invalidate asynchronous results; model caches and settings
  // are deliberately untouched, and a listening microphone can stay running.
- epoch++;player.clear();speechTrace=[];renderSpeechTrace();turns=[];drafts=['',''];liveDraft=null;uncertain=null;busy=0;mic.discard();speechEngine.reset(Error('Conversation cleared'));mt.reset();asrQueue=Promise.resolve();
+ epoch++;farKeyboard?.close();player.clear();speechTrace=[];renderSpeechTrace();turns=[];drafts=['',''];liveDraft=null;uncertain=null;busy=0;mic.discard();speechEngine.reset(Error('Conversation cleared'));mt.reset();asrQueue=Promise.resolve();
  for(let i=0;i<2;i++){const field=document.querySelector('#input'+i);if(field)field.value='';}
  updateHistory();updateButtons();setStatus(listening?t('listening'):loaded()?t('offline'):t('need'));
 }
@@ -159,7 +165,7 @@ async function toggleMic(side){
  finally{starting=false;updateButtons();}
 }
 function openSettings(){
- if(busy>0||starting)return;player.clear();if(listening)void stopMic();
+ if(busy>0||starting)return;farKeyboard?.close();player.clear();if(listening)void stopMic();
  settings.innerHTML='<h2>'+t('settings')+'</h2><label>'+t('interface')+'<select id="ui">'+options(ui)+'</select></label><h3>'+t('models')+'</h3><p class="note">'+t('info')+'</p><div id="pairs"></div><h3>'+t('voiceModels')+'</h3><p class="note">'+t('voiceNote')+'</p><div id="voices"></div><p id="download-status" role="status"></p><details class="speech-diagnostics"><summary>'+t('diagnostic')+'</summary><p class="note">'+t('diagNote')+'</p><pre id="speech-trace"></pre></details><button id="clear">'+t('clear')+'</button><button id="close">'+t('close')+'</button>';
  document.querySelector('#ui').onchange=e=>{ui=e.target.value;save('ui',ui);render();openSettings();};
  const pairs=document.querySelector('#pairs');for(const p of [['ru','es'],['ru','en'],['es','en']]){
@@ -185,5 +191,10 @@ function openSettings(){
  renderSpeechTrace();
  document.querySelector('#clear').onclick=()=>{clearConversation();settings.close();};document.querySelector('#close').onclick=()=>settings.close();if(!settings.open)settings.showModal();
 }
+// Clicking the other side, a selector, or a history closes the far-side
+// keyboard without stealing the nearby speaker's normal system IME.
+app.addEventListener('click',e=>{
+ if(farKeyboard?.visible&&!e.composedPath().includes(farKeyboard.container)&&!e.composedPath().includes(farKeyboard.input.closest('form')))farKeyboard.close();
+});
 render();void refreshVoices().catch(e=>setStatus(t('ttsError')+': '+e.message));
-document.addEventListener("visibilitychange",()=>{if(document.hidden){player.clear();if(listening)void stopMic();}});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){farKeyboard?.close();player.clear();if(listening)void stopMic();}});
