@@ -24,13 +24,17 @@ export class EngineRPC {
  }
 }
 export class TranslationRouter {
- constructor(makeRpc){this.makeRpc=makeRpc;this.rpc=null;this.direction=null;this.queue=Promise.resolve();}
+ constructor(makeRpc){this.makeRpc=makeRpc;this.rpc=null;this.direction=null;this.queue=Promise.resolve();this.generation=0;}
+ reset(){this.generation++;this.rpc?.reset();this.rpc=null;this.direction=null;this.queue=Promise.resolve();}
  translate(from,to,text){
+  const generation=this.generation;
   const work=this.queue.then(async()=>{
+   if(generation!==this.generation)throw Error('Conversation cleared');
    const direction=from+'-'+to;
    if(this.direction!==direction||!this.rpc){this.rpc?.reset();this.rpc=this.makeRpc();this.direction=direction;}
-   try{return await this.rpc.call('translate',{from,to,text});}
-   catch(e){this.rpc.reset();this.rpc=null;this.direction=null;throw e;}
+   const rpc=this.rpc;
+   try{return await rpc.call('translate',{from,to,text});}
+   catch(e){if(generation===this.generation&&this.rpc===rpc){rpc.reset();this.rpc=null;this.direction=null;}throw e;}
   });
   this.queue=work.catch(()=>{});
   return work;

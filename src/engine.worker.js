@@ -2,6 +2,8 @@
 import models from './models.json';
 import {localCache,modelBytes} from './cache.js';
 import {asrBase,asrFiles,asrModel} from './catalog.js';
+import {joinPcm} from './audio.js';
+import {emptyTranscript,applyAsrEvents,transcriptText,selectLiveLanguage} from './live.js';
 let x,lid,vad,loaded={};
 const report=(message)=>postMessage({type:'progress',message});
 const str=p=>{const a=new Uint8Array(x.memory.buffer);let e=p;while(a[e])e++;return new TextDecoder().decode(a.subarray(p,e));};
@@ -41,6 +43,46 @@ async function recognize(pcm,selected,forced){
  x.tinyasr_file_finish(f);drain();const text=words.map((w,i)=>(i&&!w.join?' ':'')+w.text).join('').trim();return {lang,text,confidence:detected.confidence};
  }finally{if(f)x.tinyasr_file_free(f);free(l);x.tinyasr_dealloc(err,512);}
 }
+// One bounded live session per microphone utterance. TinyLID rechecks
+// the two allowed languages as audio arrives; TinyASR itself takes one language.
+let live=null;
+function freeLiveSession(){if(live?.session){x.tinyasr_session_free(live.session);live.session=0;}}
+function cancelLive(){freeLiveSession();live=null;}
+async function prepare(selected){await boot();for(const lang of selected)await loadAsr(lang);return true;}
+function updateTranscript(p){if(p)applyAsrEvents(live.transcript,JSON.parse(str(p)));}
+function feedLive(pcm){const a=put(pcm.buffer);try{updateTranscript(x.tinyasr_session_push(live.session,a[0],pcm.length));}finally{free(a);}}
+async function startLiveSession(lang){
+ freeLiveSession();const m=await loadAsr(lang),l=put(new TextEncoder().encode(lang+'\0')),err=x.tinyasr_alloc(512);
+ try{live.session=x.tinyasr_session_new(m,l[0],x.tinyasr_clock(),1,0,err,512);if(!live.session)throw Error(str(err)||'Live ASR session failed');}
+ finally{free(l);x.tinyasr_dealloc(err,512);}
+ live.lang=lang;live.transcript=emptyTranscript();for(const pcm of live.chunks)feedLive(pcm);
+}
+async function streamPush(turn,pcm,selected){
+ await boot();
+ if(live?.turn!==turn){cancelLive();live={turn,selected:[...selected],chunks:[],samples:0,lastCheck:0,lang:null,confidence:0,session:0,transcript:emptyTranscript()};}
+ live.chunks.push(pcm);live.samples+=pcm.length;let restarted=false;
+ // Wait for about one second of speech, then re-evaluate about once
+ // per second. This avoids repeatedly classifying every audio frame.
+ if(live.samples>=16000&&(!live.lastCheck||live.samples-live.lastCheck>=16000)){
+  live.lastCheck=live.samples;const detected=classify(joinPcm(live.chunks),selected);
+  const lang=selectLiveLanguage(live.lang,detected);live.confidence=detected.confidence;
+  if(lang&&lang!==live.lang){await startLiveSession(lang);restarted=true;}
+ }
+ if(live.session&&!restarted)feedLive(pcm);
+ return {turn,lang:live.lang,text:transcriptText(live.transcript),confidence:live.confidence};
+}
+async function streamFinish(turn,selected){
+ if(live?.turn!==turn)return {turn,lang:null,text:''};
+ try{
+  const detected=classify(joinPcm(live.chunks),selected);
+  const lang=selectLiveLanguage(live.lang,detected,true);
+  if(lang&&lang!==live.lang)await startLiveSession(lang);
+  if(!live.session)return {turn,lang:null,text:'',confidence:detected.confidence};
+  updateTranscript(x.tinyasr_session_finish(live.session));
+  const text=transcriptText(live.transcript,true);
+  return {turn,lang:live.lang,text,confidence:detected.confidence};
+ }finally{cancelLive();}
+}
 async function install(a,b){
  if(!models[a+'-'+b]||!models[b+'-'+a])throw Error('Unsupported pair');
  for(const file of asrFiles(a,b)){report(file);await modelBytes(asrBase+file,true);}
@@ -59,4 +101,4 @@ async function install(a,b){
  return true;
 }
 let queue=Promise.resolve();
-onmessage=({data:d})=>{queue=queue.then(async()=>{try{let result;if(d.type==='install')result=await install(...d.languages);else if(d.type==='recognize')result=await recognize(d.pcm,d.languages,d.forced);else throw Error('Unknown command');postMessage({id:d.id,result});}catch(e){postMessage({id:d.id,error:String(e.message||e)});}});};
+onmessage=({data:d})=>{queue=queue.then(async()=>{try{let result;if(d.type==='install')result=await install(...d.languages);else if(d.type==='recognize')result=await recognize(d.pcm,d.languages,d.forced);else if(d.type==='prepare')result=await prepare(d.languages);else if(d.type==='streamPush')result=await streamPush(d.turn,d.pcm,d.languages);else if(d.type==='streamFinish')result=await streamFinish(d.turn,d.languages);else if(d.type==='streamCancel'){cancelLive();result=true;}else throw Error('Unknown command');postMessage({id:d.id,result});}catch(e){postMessage({id:d.id,error:String(e.message||e)});}});};

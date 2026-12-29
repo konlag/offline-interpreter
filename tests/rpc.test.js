@@ -12,3 +12,10 @@ test('a failed translation does not block the next phrase',async()=>{
  let n=0;const router=new TranslationRouter(()=>({call:async()=>{if(++n===1)throw Error('failed');return 'ok';},reset(){}}));
  await assert.rejects(router.translate('ru','es','x'));assert.equal(await router.translate('es','ru','y'),'ok');
 });
+test('clearing cancels queued translation without affecting the next conversation',async()=>{
+ let resolve;const first=new Promise(r=>resolve=r);let calls=0;
+ const router=new TranslationRouter(()=>({call:async()=>{calls++;return calls===1?first:'fresh';},reset(){}}));
+ const a=router.translate('ru','es','old');const b=router.translate('es','ru','queued');await new Promise(r=>setTimeout(r,0));
+ router.reset();const next=router.translate('ru','es','new');resolve('old result');
+ assert.equal(await a,'old result');await assert.rejects(b,/cleared/);assert.equal(await next,'fresh');assert.equal(calls,2);
+});
