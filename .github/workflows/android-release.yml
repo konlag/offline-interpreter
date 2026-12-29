@@ -1,0 +1,115 @@
+name: Android signed release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'konlag/offline-interpreter' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release version and ancestry
+        id: version
+        shell: bash
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          VERSION=$(node -p "require('./package.json').version")
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            test "$GITHUB_REF_NAME" = "v$VERSION"
+          fi
+          grep -F "versionName \"$VERSION\"" android/app/build.gradle
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build and test web assets
+        run: |
+          npm ci
+          npm test
+          npm run build
+          npx cap sync android
+      - name: Build unsigned Android release
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" "platform-tools"
+          cd android
+          ./gradlew --no-daemon --console=plain assembleRelease
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-unsigned
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: android-unsigned
+          path: unsigned
+      - run: sdkmanager "build-tools;35.0.0"
+      - name: Sign and verify certificate
+        env:
+          ANDROID_SIGNING_BUNDLE: ${{ secrets.ANDROID_SIGNING_BUNDLE }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          python3 scripts/sign-android.py unsigned/app-release-unsigned.apk "signed/Offline-Interpreter-$VERSION.apk"
+          cd signed
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "Offline-Interpreter-$VERSION.apk" | sed -n '1p'
+          sha256sum "Offline-Interpreter-$VERSION.apk" > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android-signed
+          path: signed/
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, sign]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: android-signed
+          path: signed
+      - name: Publish prerelease with verified APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cd signed
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" "Offline-Interpreter-$VERSION.apk" SHA256SUMS \
+            --verify-tag --prerelease --generate-notes --title "Offline Interpreter $GITHUB_REF_NAME" \
+            --notes "Signed with the permanent Android release key. Upgrading from debug builds before v0.1.4 requires a one-time uninstall; later signed versions install over existing versions without clearing language packs."
