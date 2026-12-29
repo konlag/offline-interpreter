@@ -106,7 +106,8 @@ function startTurn(turn,selected){
    return detected;
   },
   accept:acceptLive,finish:finishLive,
-  unknown:async(pcm,confidence)=>{trace('unknown',{confidence});live.completed.push({lang:null,text:'',pcm,confidence});}
+  // Unknown windows are discarded locally; never retain/replay their PCM.
+  unknown:async(_pcm,confidence)=>trace('unknown',{confidence})
  });
 }
 function liveResult(turn){
@@ -141,4 +142,4 @@ async function install(a,b){
  return true;
 }
 let queue=Promise.resolve();
-onmessage=({data:d})=>{queue=queue.then(async()=>{try{let result;if(d.type==='install')result=await install(...d.languages);else if(d.type==='recognize')result=await recognize(d.pcm,d.languages,d.forced);else if(d.type==='prepare')result=await prepare(d.languages);else if(d.type==='streamPush')result=await streamPush(d.turn,d.pcm,d.languages);else if(d.type==='streamFinish')result=await streamFinish(d.turn,d.languages);else if(d.type==='streamCancel'){cancelLive();result=true;}else throw Error('Unknown command');postMessage({id:d.id,result});}catch(e){postMessage({id:d.id,error:String(e.message||e)});}});};
+onmessage=({data:d})=>{queue=queue.then(async()=>{try{let result;if(d.type==='install')result=await install(...d.languages);else if(d.type==='prepare')result=await prepare(d.languages);else if(d.type==='streamPush')result=await streamPush(d.turn,d.pcm,d.languages);else if(d.type==='streamFinish')result=await streamFinish(d.turn,d.languages);else if(d.type==='streamCancel'){cancelLive();result=true;}else throw Error('Unknown command');postMessage({id:d.id,result});}catch(e){postMessage({id:d.id,error:String(e.message||e)});}});};

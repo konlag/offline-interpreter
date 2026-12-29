@@ -66,3 +66,21 @@ test('a short low-confidence opposite-language candidate is kept uncertain, not 
  await worker.push(pcm(4,1));await worker.push(pcm(2,2),true);
  assert.deepEqual(events,[['accept','ru',[1,1,1,1]],['finish'],['unknown',[2,2]]]);
 });
+
+test('unknown windows are discarded and following speech keeps correct routing without manual intervention',async()=>{
+ const {worker,events}=fixture(audio=>({lang:audio[0]===1?'ru':audio[0]===2?'es':null,confidence:audio[0]===3?.12:.95,speech:true}));
+ await worker.push(pcm(4,1));
+ for(let i=0;i<3;i++){
+  await worker.push(pcm(4,3));
+  await worker.push(pcm(4,3));
+  assert.equal(worker.samples,0);
+  assert.equal(worker.lang,null);
+ }
+ await worker.push(pcm(4,2));
+ await worker.push(pcm(4,1));
+ await worker.push(null,true);
+ assert.deepEqual(events.filter(e=>e[0]==='accept').map(e=>e[1]),['ru','es','ru']);
+ assert.equal(events.filter(e=>e[0]==='unknown').length,3);
+ assert.equal(events.filter(e=>e[0]==='finish').length,3);
+ assert.equal(worker.lang,null);
+});

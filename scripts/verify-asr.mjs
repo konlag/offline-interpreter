@@ -56,6 +56,26 @@ assert.ok(afterAbandon.some(r=>r.lang==='es'&&r.text));
 await feed('ru1','cancelled',false);
 await rpc('streamCancel');
 
+// Non-speech and an optional low-confidence recorded fixture must not emit
+// a transcript or PCM for manual correction, and valid speech after them
+// continues on the same streaming RPC without a worker restart.
+async function checkIgnored(name,audio) {
+ samples[name]=audio;
+ const result=await feed(name,'ignored-'+name,true);
+ assert.deepEqual(result,[],'Ignored fragment produced a message');
+}
+await checkIgnored('silence',new Float32Array(48000));
+const uncertainFile=path.join(audioDir,'unknown.pcm');
+try {
+ await fs.access(uncertainFile);
+ const unknown=await fs.readFile(uncertainFile);
+ const traceStart=lifecycle.length;
+ await checkIgnored('unknown',new Float32Array(unknown.buffer,unknown.byteOffset,unknown.byteLength/4));
+ assert.ok(lifecycle.slice(traceStart).some(e=>e.event==='unknown'),'Expected a low-confidence speech fixture');
+}catch(e){if(e.code!=='ENOENT')throw e;}
+assert.ok((await feed('ru2','after-ignored-ru')).some(x=>x.lang==='ru'&&x.text));
+assert.ok((await feed('es2','after-ignored-es')).some(x=>x.lang==='es'&&x.text));
+
 // Audit the actual WASM session language, not only reconstructed JS output.
 let active=null,opened=0,closed=0;
 for(const e of lifecycle){
