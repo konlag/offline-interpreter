@@ -14,6 +14,24 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
     }
 
+    // The two speakers read the phone without regularly touching it.
+    // Re-enable the system idle timer whenever the scene is not active.
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
         SceneDelegateProxy.shared.scene(scene, openURLContexts: URLContexts)
     }
