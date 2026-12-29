@@ -3,7 +3,7 @@ on:
   push:
     tags: ['v*']
     branches: ['main']
-    paths: ['package.json']
+    paths: ['package.json', '.github/workflows/android-release.yml']
   workflow_dispatch:
 
 permissions:
@@ -126,7 +126,7 @@ jobs:
             echo "Release already exists; not replacing it"
             exit 0
           fi
-          EXISTING="$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha' 2>/dev/null || true)"
+          EXISTING="$(git ls-remote "https://github.com/$GH_REPO.git" "refs/tags/$TAG" | cut -f1)"
           if [[ -n "$EXISTING" && "$EXISTING" != "$GITHUB_SHA" ]]; then
             echo "Tag already refers to another commit; refusing to publish"
             exit 1
