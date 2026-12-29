@@ -2,6 +2,8 @@
 // entire energy segment. Fresh windows can revise the still-open phrase.
 // Finished phrases are immutable and the next audio is classified afresh.
 import {joinPcm} from './audio.js';
+const strong=d=>d.lang&&(d.strong??d.confidence>=.55);
+const usable=d=>d.lang&&(d.usable??d.confidence>=.45);
 
 export class LanguageWindow {
  constructor({classify,accept,finish,discard,unknown,minSamples=24000,maxSamples=48000}){
@@ -20,11 +22,15 @@ export class LanguageWindow {
    const rawContrary=detected.candidate&&this.lang&&detected.candidate!==this.lang;
    const repeated=detected.lang&&detected.lang===this.pendingCandidate&&this.samples>this.lastCheckedSamples;
    this.pendingCandidate=detected.lang;this.lastCheckedSamples=this.samples;
-   const confident=detected.lang&&(detected.confidence>=.55||(same&&detected.confidence>=.45)||(contrary&&repeated&&detected.confidence>=.45));
+   const confident=strong(detected)||detected.decisive||(same&&usable(detected))||(contrary&&repeated&&usable(detected)&&detected.confidence>=.30);
    // Wait for additional evidence, without feeding this audio into the
    // previous decoder or sending a provisional translation.
-   if(!final&&!confident&&detected.speech!==false&&this.samples<this.maxSamples)return;
-   const initialWeak=!this.lang&&detected.lang&&detected.confidence>=.45;
+   // A 3s raw window might contain far less actual speech. Give an
+   // unassigned phrase extra room instead of repeatedly losing its onset.
+   const limit=!this.lang&&Number.isFinite(detected.speechSamples)&&detected.speechSamples<32000
+    ?Math.max(this.maxSamples,80000):this.maxSamples;
+   if(!final&&!confident&&detected.speech!==false&&this.samples<limit)return;
+   const initialWeak=!this.lang&&usable(detected);
    this.resetPending();
    let next=null;
    if(detected.speech===false){
@@ -33,12 +39,18 @@ export class LanguageWindow {
    }else if(confident||initialWeak){
     let toDecode=audio;
     if(this.lang&&this.lang!==detected.lang){
-     const whole=joinPcm([...this.active,audio]);
+     const prior=joinPcm(this.active);
+     const whole=joinPcm([prior,audio]);
      // A confident whole-phrase correction replaces the provisional text.
      // If the earlier audio still has a different language, it was a
      // genuine switch between spoken fragments, so preserve that text.
      const revised=this.discard&&this.classify(whole);
-     if(revised?.lang===detected.lang&&revised.confidence>=.55){
+     // A long, independently confident prior fragment is a real earlier
+     // utterance, not a draft to overwrite just because a longer new
+     // language dominates the concatenation. Protect it before revising.
+     const previous=revised?.lang===detected.lang&&strong(revised)?this.classify(prior):null;
+     const previousSupported=previous?.lang===this.lang&&strong(previous)&&(previous.speechSamples??prior.length)>=16000;
+     if(revised?.lang===detected.lang&&strong(revised)&&!previousSupported){
       const old=this.lang;
       this.resetOwner();
       await this.discard(old,detected.lang);

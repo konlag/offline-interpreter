@@ -54,7 +54,13 @@ function renderSpeechTrace(){
  if(!field)return;
  field.textContent=speechTrace.map(e=>{
   const time=e.time;
-  if(e.event==='detect')return time+' detect '+(e.candidate||'—')+' '+(Number.isFinite(e.confidence)?e.confidence.toFixed(2):'—')+' → '+(e.lang||'?')+' active #'+(e.activeSession??'—');
+  if(e.event==='detect'){
+   const scores=Object.entries(e.scores||{}).map(([l,p])=>l+'='+p.toFixed(2)).join(' ');
+   const speech=Number.isFinite(e.speechSamples)?' voice='+(e.speechSamples/16000).toFixed(2)+'s':'';
+   const top=e.top?' top='+e.top+':'+e.topConfidence.toFixed(2):'';
+   return time+' detect '+(e.candidate||'—')+' '+(Number.isFinite(e.confidence)?e.confidence.toFixed(2):'—')+' → '+(e.lang||'?')+' active #'+(e.activeSession??'—')+(scores?' '+scores:'')+speech+top;
+  }
+  if(e.event==='capture')return time+' capture '+e.sampleRate+' Hz → 16000 Hz mono';
   if(e.event==='reassign')return time+' reassign '+e.from+' → '+e.lang+' '+e.reason;
   if(e.event==='phrase-reset')return time+' phrase-reset '+e.lang;
   if(e.event==='phrase-language')return time+' phrase-language '+e.lang+' → '+(e.candidate||'?')+' '+(Number.isFinite(e.confidence)?e.confidence.toFixed(2):'—');
@@ -194,6 +200,7 @@ async function toggleMic(){
   await call('prepare',{languages:[...selected]});
   if(g!==epoch)return;
   await mic.start(captureEnd,e=>setStatus(e.message),captureChunk);
+  addSpeechTrace({event:'capture',sampleRate:mic.ctx.sampleRate});
   listening=true;setStatus(t('listening'));
  }catch(e){setStatus(e.name==='NotAllowedError'?(ui==='ru'?'Нет доступа к микрофону. Проверьте разрешения Android.':ui==='es'?'Sin permiso de micrófono. Revisá los permisos.':'Microphone permission denied. Check app permissions.'):e.message);}
  finally{starting=false;updateButtons();}

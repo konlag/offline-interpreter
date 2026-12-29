@@ -127,3 +127,24 @@ test('a genuine switch between independently supported fragments preserves the e
  await worker.push(pcm(4,1));await worker.push(pcm(4,2));await worker.push(null,true);
  assert.deepEqual(events,[['accept','ru',[1,1,1,1]],['finish','language-switch'],['accept','es',[2,2,2,2]],['finish','turn-end']]);
 });
+
+test('uncertain short speech waits for more voiced evidence instead of clearing its onset at three seconds',async()=>{
+ const events=[];
+ const worker=new LanguageWindow({minSamples:4,maxSamples:8,
+  classify:audio=>audio.length>=12?{lang:'es',confidence:.8,strong:true,usable:true,speech:true,speechSamples:32000}:{lang:null,confidence:.03,speech:true,speechSamples:8000},
+  accept:async(lang,audio)=>{events.push(['accept',lang,[...audio]])},finish:async()=>events.push(['finish']),unknown:async()=>events.push(['unknown'])});
+ await worker.push(pcm(4,2));await worker.push(pcm(4,2));
+ assert.equal(events.length,0);assert.equal(worker.samples,8);
+ await worker.push(pcm(4,2));await worker.push(null,true);
+ assert.deepEqual(events,[['accept','es',Array(12).fill(2)],['finish']]);
+});
+
+test('long independently confident prior phrase is preserved even when the longer new phrase dominates the aggregate',async()=>{
+ const events=[];
+ const worker=new LanguageWindow({minSamples:24000,maxSamples:48000,
+  classify:audio=>({lang:audio.length>24000||audio[0]===2?'es':'ru',confidence:.85,strong:true,usable:true,speech:true,speechSamples:audio.length}),
+  accept:async(lang,audio)=>events.push(['accept',lang,audio.length]),
+  finish:async(reason)=>events.push(['finish',reason]),discard:async()=>events.push(['discard']),unknown:async()=>{}});
+ await worker.push(pcm(24000,1));await worker.push(pcm(24000,2));await worker.push(null,true);
+ assert.deepEqual(events,[['accept','ru',24000],['finish','language-switch'],['accept','es',24000],['finish','turn-end']]);
+});

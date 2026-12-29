@@ -6,7 +6,8 @@ import {asrBase,asrFiles,asrModel} from './catalog.js';
 import {joinPcm} from './audio.js';
 import {emptyTranscript,applyAsrEvents,transcriptText} from './live.js';
 import {LanguageWindow} from './language-window.js';
-let x,lid,vad,loaded={};
+import {decideLanguage} from './language-id.js';
+let x,lid,vad,lidNames=[],loaded={};
 const report=(message)=>postMessage({type:'progress',message});
 const str=p=>{const a=new Uint8Array(x.memory.buffer);let e=p;while(a[e])e++;return new TextDecoder().decode(a.subarray(p,e));};
 function put(bytes,kind='tinyasr'){const b=new Uint8Array(bytes);const p=x[kind+'_alloc'](b.length);if(!p)throw Error('WASM allocation failed');new Uint8Array(x.memory.buffer,p,b.length).set(b);return [p,b.length];}
@@ -14,7 +15,7 @@ function free(a,kind='tinyasr'){x[kind+'_dealloc'](...a);}
 async function boot(download=false){
  if(!x){const b=await fetch(new URL('../vendor/tinyasr.wasm',self.location.href)).then(r=>{if(!r.ok)throw Error('TinyASR WASM missing');return r.arrayBuffer()});x=(await WebAssembly.instantiate(b,{env:{now:()=>performance.now()/1000}})).instance.exports;}
  if(!vad)vad=await modelBytes(asrBase+'silero_vad.onnx.gz',download);
- if(!lid){const b=put(await modelBytes(asrBase+'tinylid.bin.gz',download),'tinylid');try{lid=x.tinylid_load(...b);if(!lid)throw Error('TinyLID load failed');}finally{free(b,'tinylid');}const v=put(vad,'tinylid');try{if(x.tinylid_set_vad(lid,...v)!==0)throw Error('TinyLID VAD load failed');}finally{free(v,'tinylid');}}
+ if(!lid){const b=put(await modelBytes(asrBase+'tinylid.bin.gz',download),'tinylid');try{lid=x.tinylid_load(...b);if(!lid)throw Error('TinyLID load failed');}finally{free(b,'tinylid');}const v=put(vad,'tinylid');try{if(x.tinylid_set_vad(lid,...v)!==0)throw Error('TinyLID VAD load failed');}finally{free(v,'tinylid');}lidNames=Array.from({length:x.tinylid_num_languages(lid)},(_,i)=>str(x.tinylid_language(lid,i)));}
 }
 async function loadAsr(lang,download=false){
  const name=asrModel[lang];if(loaded[name])return loaded[name];
@@ -22,18 +23,25 @@ async function loadAsr(lang,download=false){
  try{const m=x.tinyasr_load(...a,...v,err,256);if(!m)throw Error(str(err)||'TinyASR load failed');return loaded[name]=m;}
  finally{free(a);free(v);x.tinyasr_dealloc(err,256);}
 }
-// TinyLID's dedicated API restricts detection to the two selected
-// languages and removes non-speech using Silero VAD.
+// Equivalent to TinyLID's detect pipeline (speech -> predict FAST ->
+// restrict), retaining the entire distribution and voiced duration instead
+// of interpreting the forced candidate as a reliable identification.
 function classify(pcm,selected){
- const a=put(pcm.buffer,'tinylid'),c=put(new TextEncoder().encode(selected.join(',')+'\0'),'tinylid');
- const out=x.tinylid_alloc(32),prob=x.tinylid_alloc(4);
+ const a=put(new Uint8Array(pcm.buffer,pcm.byteOffset,pcm.byteLength),'tinylid');
+ const c=put(new TextEncoder().encode(selected.join(',')+'\0'),'tinylid');
+ const speech=x.tinylid_alloc(pcm.byteLength),size=lidNames.length*4;
+ const rawPtr=x.tinylid_alloc(size),restrictedPtr=x.tinylid_alloc(size);
  try{
-  const rc=x.tinylid_detect(lid,a[0],pcm.length,c[0],out,32,prob);
-  if(rc<0)throw Error('TinyLID detection failed');
-  if(rc===0)return {lang:null,confidence:0,speech:false};
-  const lang=str(out),confidence=new Float32Array(x.memory.buffer,prob,1)[0];
-  return {lang:selected.includes(lang)&&Number.isFinite(confidence)&&confidence>=0.45?lang:null,candidate:selected.includes(lang)?lang:null,confidence,speech:true};
- }finally{free(a,'tinylid');free(c,'tinylid');x.tinylid_dealloc(out,32);x.tinylid_dealloc(prob,4);}
+  if(!speech||!rawPtr||!restrictedPtr)throw Error('TinyLID allocation failed');
+  const samples=Number(x.tinylid_speech(lid,a[0],pcm.length,speech));
+  if(samples<0)throw Error('TinyLID voice activity detection failed');
+  if(samples===0)return {lang:null,candidate:null,confidence:0,speech:false,speechSamples:0};
+  if(x.tinylid_predict(lid,speech,samples,16000,0,rawPtr)!==0)throw Error('TinyLID prediction failed');
+  if(x.tinylid_restrict(lid,rawPtr,c[0],restrictedPtr)!==0)throw Error('TinyLID candidate restriction failed');
+  const raw=new Float32Array(x.memory.buffer,rawPtr,lidNames.length);
+  const restricted=new Float32Array(x.memory.buffer,restrictedPtr,lidNames.length);
+  return decideLanguage(lidNames,raw,restricted,selected,samples);
+ }finally{free(a,'tinylid');free(c,'tinylid');if(speech)x.tinylid_dealloc(speech,pcm.byteLength);if(rawPtr)x.tinylid_dealloc(rawPtr,size);if(restrictedPtr)x.tinylid_dealloc(restrictedPtr,size);}
 }
 async function recognize(pcm,selected,forced){
  await boot();const detected=selected.includes(forced)?{lang:forced,confidence:1}:classify(pcm,selected);const lang=detected.lang;if(!lang)return {lang:null,text:'',confidence:detected.confidence};
@@ -89,7 +97,7 @@ async function publishPhrase(lang,text,audio){
  if(!audio.length)return;
  const detected=classify(audio,live.selected);
  trace('phrase-language',{candidate:detected.candidate??detected.lang,lang,confidence:detected.confidence});
- if(detected.lang&&detected.lang!==lang&&detected.confidence>=.55){
+ if(detected.lang&&detected.lang!==lang&&detected.strong){
   const previous=lang;
   lang=detected.lang;
   trace('reassign',{from:previous,lang,reason:'final-classification'});
@@ -149,7 +157,7 @@ function startTurn(turn,selected){
  live.window=new LanguageWindow({
   classify:pcm=>{
    const detected=classify(pcm,live.selected);
-   trace('detect',{candidate:detected.candidate??detected.lang,lang:detected.lang,confidence:detected.confidence,speech:detected.speech,activeSession:live.sessionId});
+   trace('detect',{candidate:detected.candidate??detected.lang,lang:detected.lang,confidence:detected.confidence,speech:detected.speech,speechSamples:detected.speechSamples,scores:detected.scores,top:detected.top,topConfidence:detected.topConfidence,activeSession:live.sessionId});
    return detected;
   },
   accept:acceptLive,finish:finishLive,discard:discardLive,

@@ -90,6 +90,19 @@ try {
 assert.ok((await feed('ru2','after-ignored-ru')).some(x=>x.lang==='ru'&&x.text));
 assert.ok((await feed('es2','after-ignored-es')).some(x=>x.lang==='es'&&x.text));
 
+// Optional complete short phrases, compared with the deliberately clipped
+// unknown fixture above. In the old policy all of these low-probability
+// greetings were discarded even though one selected language dominated.
+for(const [file,lang] of [['short-es','es'],['short-es2','es'],['short-es3','es'],['short-es4','es'],['short-ru','ru']]){
+ try{
+  const bytes=await fs.readFile(path.join(audioDir,file+'.pcm'));
+  samples[file]=new Float32Array(bytes.buffer,bytes.byteOffset,bytes.byteLength/4);
+ }catch(e){if(e.code==='ENOENT')continue;throw e;}
+ const completed=await feed(file,'short-'+file);
+ assert.ok(completed.some(x=>x.lang===lang&&x.text),'Complete short phrase was not recognized');
+ assert.ok(completed.every(x=>x.lang===lang),'Wrong-language short phrase');
+}
+
 // Audit the actual WASM session language, not only reconstructed JS output.
 let active=null,opened=0,closed=0;
 for(const e of lifecycle){
