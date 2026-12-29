@@ -2,6 +2,8 @@ name: Android signed release
 on:
   push:
     tags: ['v*']
+    branches: ['main']
+    paths: ['package.json']
   workflow_dispatch:
 
 permissions:
@@ -48,9 +50,11 @@ jobs:
           npm test
           npm run build
           npx cap sync android
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platforms;android-36 build-tools;35.0.0 platform-tools
       - name: Build unsigned Android release
         run: |
-          sdkmanager "platforms;android-36" "build-tools;35.0.0" "platform-tools"
           cd android
           ./gradlew --no-daemon --console=plain assembleRelease
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -75,7 +79,14 @@ jobs:
         with:
           name: android-unsigned
           path: unsigned
-      - run: sdkmanager "build-tools;35.0.0"
+      - name: Install verified Android build tools
+        run: |
+          curl --fail --silent --show-error --location --retry 3 https://dl.google.com/android/repository/build-tools_r35_linux.zip -o "$RUNNER_TEMP/build-tools.zip"
+          echo "2cfaa0bbb2336e9ec18ed3ecea84fa2e2af607bc  $RUNNER_TEMP/build-tools.zip" | sha1sum -c
+          mkdir -p "$RUNNER_TEMP/android-sdk/build-tools"
+          unzip -q "$RUNNER_TEMP/build-tools.zip" -d "$RUNNER_TEMP/android-sdk/build-tools"
+          mv "$RUNNER_TEMP/android-sdk/build-tools/android-15" "$RUNNER_TEMP/android-sdk/build-tools/35.0.0"
+          echo "ANDROID_HOME=$RUNNER_TEMP/android-sdk" >> "$GITHUB_ENV"
       - name: Sign and verify certificate
         env:
           ANDROID_SIGNING_BUNDLE: ${{ secrets.ANDROID_SIGNING_BUNDLE }}
@@ -92,7 +103,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push'
     needs: [build, sign]
     runs-on: ubuntu-24.04
     permissions:
@@ -110,6 +121,16 @@ jobs:
         run: |
           cd signed
           sha256sum -c SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" "Offline-Interpreter-$VERSION.apk" SHA256SUMS \
-            --verify-tag --prerelease --generate-notes --title "Offline Interpreter $GITHUB_REF_NAME" \
-            --notes "Signed with the permanent Android release key. Upgrading from debug builds before v0.1.4 requires a one-time uninstall; later signed versions install over existing versions without clearing language packs."
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release already exists; not replacing it"
+            exit 0
+          fi
+          EXISTING="$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.sha' 2>/dev/null || true)"
+          if [[ -n "$EXISTING" && "$EXISTING" != "$GITHUB_SHA" ]]; then
+            echo "Tag already refers to another commit; refusing to publish"
+            exit 1
+          fi
+          gh release create "$TAG" "Offline-Interpreter-$VERSION.apk" SHA256SUMS \
+            --target "$GITHUB_SHA" --prerelease --generate-notes --title "Offline Interpreter $TAG" \
+            --notes "Signed with the permanent Android release key. Upgrading from old debug builds requires a one-time uninstall; subsequent signed versions install over existing versions without clearing language packs."
