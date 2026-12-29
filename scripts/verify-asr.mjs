@@ -103,6 +103,20 @@ for(const [file,lang] of [['short-es','es'],['short-es2','es'],['short-es3','es'
  assert.ok(completed.every(x=>x.lang===lang),'Wrong-language short phrase');
 }
 
+// Optional short, user-reported phrases in two Spanish voices and synthetic
+// Russian-accent approximation. Test classification and final output, not
+// just the candidate probability. Severe accent may remain unclassified
+// but must never become forced Russian merely because TinyLID said uk.
+for(const file of ['es_ar_muybien','es_ar_muchas','es_ar_frase','es_es_muybien','es_es_muchas','es_es_frase','es_accent_muchas','es_accent_frase','ru_test','ru_hello','ru_bien','es_accent_muybien']){
+ try{
+  const bytes=await fs.readFile(path.join(audioDir,file+'.pcm'));
+  samples[file]=new Float32Array(bytes.buffer,bytes.byteOffset,bytes.byteLength/4);
+ }catch(e){if(e.code==='ENOENT')continue;throw e;}
+ const result=await feed(file,'verification-'+file),expected=file.startsWith('ru_')?'ru':'es';
+ assert.ok(result.every(x=>x.lang===expected),'Wrong-language output '+file);
+ if(file!=='es_accent_muybien')assert.ok(result.some(x=>x.text),'Missing expected message '+file);
+}
+
 // Audit the actual WASM session language, not only reconstructed JS output.
 let active=null,opened=0,closed=0;
 for(const e of lifecycle){

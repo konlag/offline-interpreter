@@ -6,8 +6,14 @@ import {asrBase,asrFiles,asrModel} from './catalog.js';
 import {joinPcm} from './audio.js';
 import {emptyTranscript,applyAsrEvents,transcriptText} from './live.js';
 import {LanguageWindow} from './language-window.js';
-import {decideLanguage} from './language-id.js';
+import {decideLanguage,shouldVerifyUnknown} from './language-id.js';
+import {bloomHas,assessText,lexicalChoice} from './lexicon.js';
 let x,lid,vad,lidNames=[],loaded={};
+const lexicons=new Map();
+async function lexicon(lang){
+ if(!lexicons.has(lang))lexicons.set(lang,(async()=>{const r=await fetch(new URL('../vendor/lexicon/'+lang+'.bin',self.location.href));if(!r.ok)throw Error('Local language verification data missing: '+lang);const b=new Uint8Array(await r.arrayBuffer());if(!b.length)throw Error('Empty local lexical data');return b;})());
+ try{return await lexicons.get(lang);}catch(e){lexicons.delete(lang);throw e;}
+}
 const report=(message)=>postMessage({type:'progress',message});
 const str=p=>{const a=new Uint8Array(x.memory.buffer);let e=p;while(a[e])e++;return new TextDecoder().decode(a.subarray(p,e));};
 function put(bytes,kind='tinyasr'){const b=new Uint8Array(bytes);const p=x[kind+'_alloc'](b.length);if(!p)throw Error('WASM allocation failed');new Uint8Array(x.memory.buffer,p,b.length).set(b);return [p,b.length];}
@@ -70,7 +76,7 @@ function freeLiveSession(reason='cancel'){
  trace('close',{session:id,lang,reason});
 }
 function cancelLive(reason='cancel'){freeLiveSession(reason);live=null;}
-async function prepare(selected){await boot();for(const lang of selected)await loadAsr(lang);return true;}
+async function prepare(selected){await boot();for(const lang of selected){await loadAsr(lang);await lexicon(lang);}return true;}
 function updateTranscript(p){
  const events=p?JSON.parse(str(p)):[];
  applyAsrEvents(live.transcript,events);
@@ -91,19 +97,55 @@ async function startLiveSession(lang){
  if(actual!==lang){freeLiveSession('language-mismatch');throw Error('ASR session language mismatch: expected '+lang+', got '+actual);}
  trace('open',{session:live.sessionId,lang,actual});
 }
-// Re-check the complete audio of a finalized phrase before publishing it.
-// Correction happens before translation/TTS/export, never on saved messages.
+async function evaluateTranscript(lang,text){
+ const bits=await lexicon(lang);
+ return {lang,text,evidence:assessText(text,lang,word=>bloomHas(bits,word))};
+}
+async function decodeCandidate(lang,audio){
+ const result=await recognize(audio,live.selected,lang);
+ return evaluateTranscript(lang,result.text);
+}
+async function verifyPhrase(audio,preferred,text,detected){
+ const trials=[];
+ if(preferred){
+  // A streaming transcript may be incomplete; use the complete file
+  // decode for uncertain speech or when it did not produce any text.
+  let first=await evaluateTranscript(preferred,text);
+  if(!text||!detected.strong||detected.lang!==preferred||first.evidence.coverage<.80){
+   const decoded=await decodeCandidate(preferred,audio);
+   if(!text||decoded.evidence.coverage>=first.evidence.coverage)first=decoded;
+  }
+  trials.push(first);
+  // Clear, direct acoustic evidence plus a natural transcript needs no
+  // second ASR pass. Numbers/names may lack dictionary entries.
+  if(detected.strong&&detected.lang===preferred&&first.text&&first.evidence.coverage>=.80)return first;
+ }
+ for(const lang of live.selected)if(!trials.some(r=>r.lang===lang))trials.push(await decodeCandidate(lang,audio));
+ const picked=lexicalChoice(trials,preferred,detected);
+ trace('verify',{lang:picked?.lang??null,alternatives:trials.map(r=>({lang:r.lang,coverage:r.evidence.coverage,known:r.evidence.known,words:r.evidence.words}))});
+ return picked;
+}
+// Before translation, independently check the original probabilities and,
+// if needed, decode the same short utterance with both existing engines.
+// The dictionaries score plausibility; they never modify recognized words.
 async function publishPhrase(lang,text,audio){
  if(!audio.length)return;
  const detected=classify(audio,live.selected);
- trace('phrase-language',{candidate:detected.candidate??detected.lang,lang,confidence:detected.confidence});
- if(detected.lang&&detected.lang!==lang&&detected.strong){
-  const previous=lang;
-  lang=detected.lang;
-  trace('reassign',{from:previous,lang,reason:'final-classification'});
-  text=(await recognize(audio,live.selected,lang)).text;
- }else if(!text)text=(await recognize(audio,live.selected,lang)).text;
- if(text)live.completed.push({lang,text});
+ trace('phrase-language',{candidate:detected.candidate??detected.lang,lang,confidence:detected.confidence,top:detected.top,topConfidence:detected.topConfidence,scores:detected.scores,relatedScores:detected.relatedScores});
+ const preferred=detected.strong?detected.lang:lang;
+ if(preferred!==lang)text='';
+ const result=await verifyPhrase(audio,preferred,text,detected);
+ if(result?.text){
+  if(result.lang!==lang)trace('reassign',{from:lang,lang:result.lang,reason:'final-verification'});
+  live.completed.push({lang:result.lang,text:result.text});
+ }else trace('unknown',{confidence:detected.confidence});
+}
+async function verifyUnknown(audio,confidence,detected){
+ if(shouldVerifyUnknown(detected)){
+  const result=await verifyPhrase(audio,detected.lang,null,detected);
+  if(result?.text){live.completed.push({lang:result.lang,text:result.text});trace('phrase-reset',{lang:result.lang});return;}
+ }
+ trace('unknown',{confidence});
 }
 function discardLive(from,to){
  freeLiveSession('language-revision');
@@ -157,12 +199,12 @@ function startTurn(turn,selected){
  live.window=new LanguageWindow({
   classify:pcm=>{
    const detected=classify(pcm,live.selected);
-   trace('detect',{candidate:detected.candidate??detected.lang,lang:detected.lang,confidence:detected.confidence,speech:detected.speech,speechSamples:detected.speechSamples,scores:detected.scores,top:detected.top,topConfidence:detected.topConfidence,activeSession:live.sessionId});
+   trace('detect',{candidate:detected.candidate??detected.lang,lang:detected.lang,confidence:detected.confidence,speech:detected.speech,speechSamples:detected.speechSamples,scores:detected.scores,relatedScores:detected.relatedScores,top:detected.top,topConfidence:detected.topConfidence,activeSession:live.sessionId});
    return detected;
   },
   accept:acceptLive,finish:finishLive,discard:discardLive,
   // Unknown windows are discarded locally; never retain/replay their PCM.
-  unknown:async(_pcm,confidence)=>trace('unknown',{confidence})
+  unknown:verifyUnknown
  });
 }
 function liveResult(turn){

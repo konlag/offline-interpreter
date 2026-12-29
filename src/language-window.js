@@ -63,7 +63,7 @@ export class LanguageWindow {
     next=await this.acceptAudio(this.lang,audio);
    }else{
     await this.close('uncertain');
-    await this.unknown(audio,detected.confidence);
+    await this.unknown(audio,detected.confidence,detected);
    }
    // TinyASR committed a sentence within this energy segment. Its remaining
    // audio may contain the next phrase; own no language until reclassified.

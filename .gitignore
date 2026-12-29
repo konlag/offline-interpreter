@@ -19,3 +19,7 @@ third_party/tinyasr/**/target/
 
 public/vendor/sherpa/runtime/
 .cache/sherpa/
+
+# Expanded offline spelling membership filters are reproducible from pinned npm packages.
+public/vendor/lexicon/*.bin
+public/vendor/lexicon/*-LICENSE.txt
