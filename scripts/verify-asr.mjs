@@ -46,8 +46,22 @@ console.log('separate',JSON.stringify(results),'ms',Math.round(performance.now()
 const mixed=[];
 for(const s of ['ru1','es1','ru2','es2'])mixed.push(...await feed(s,'mixed',false));
 const r=await rpc('streamFinish',{turn:'mixed'});mixed.push(...r.completed);
-assert.deepEqual(mixed.map(x=>x.lang),['ru','es','ru','es']);
+assert.deepEqual(mixed.map(x=>x.lang).filter((lang,i,a)=>i===0||lang!==a[i-1]),['ru','es','ru','es']);
 assert.ok(mixed.every(x=>x.text));console.log('mixed finish',mixed.map(x=>[x.lang,x.text]));
+
+// Same-language and opposite-language phrases with an acoustic pause but
+// without a main-thread streamFinish in between. The committed first phrase
+// must release its decoder before the next phrase is classified.
+samples.pause=new Float32Array(16000);
+const sameTurn=[],sameTraceStart=lifecycle.length;
+for(const name of ['ru2','pause','ru2','pause','es2'])sameTurn.push(...await feed(name,'same-energy-turn',false));
+sameTurn.push(...(await rpc('streamFinish',{turn:'same-energy-turn'})).completed);
+assert.ok(sameTurn.filter(x=>x.lang==='ru').length>=2,'Two same-language phrases must be independent');
+assert.ok(sameTurn.some(x=>x.lang==='es'&&x.text));
+const sameTrace=lifecycle.slice(sameTraceStart);
+assert.ok(sameTrace.filter(e=>e.event==='open'&&e.lang==='ru').length>=2);
+assert.ok(sameTrace.some(e=>e.event==='close'&&e.reason==='phrase-commit'),'Expected TinyASR commit to reset a phrase');
+console.log('same energy segment phrase resets',sameTurn.map(x=>[x.lang,x.text]));
 
 // A missed finish or an explicit cancellation must release the old handle.
 await feed('ru1','abandoned',false);

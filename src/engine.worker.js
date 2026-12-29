@@ -63,8 +63,16 @@ function freeLiveSession(reason='cancel'){
 }
 function cancelLive(reason='cancel'){freeLiveSession(reason);live=null;}
 async function prepare(selected){await boot();for(const lang of selected)await loadAsr(lang);return true;}
-function updateTranscript(p){if(p)applyAsrEvents(live.transcript,JSON.parse(str(p)));}
-function feedLive(pcm){if(!live?.session)throw Error('No active ASR session');const a=put(pcm.buffer);try{updateTranscript(x.tinyasr_session_push(live.session,a[0],pcm.length));}finally{free(a);}}
+function updateTranscript(p){
+ const events=p?JSON.parse(str(p)):[];
+ applyAsrEvents(live.transcript,events);
+ return events;
+}
+function feedLive(pcm){
+ if(!live?.session)throw Error('No active ASR session');
+ const a=put(pcm.buffer);
+ try{return updateTranscript(x.tinyasr_session_push(live.session,a[0],pcm.length));}finally{free(a);}
+}
 async function startLiveSession(lang){
  if(live.session)throw Error('Attempted to open a second ASR session');
  const m=await loadAsr(lang),l=put(new TextEncoder().encode(lang+'\0')),err=x.tinyasr_alloc(512);
@@ -75,17 +83,56 @@ async function startLiveSession(lang){
  if(actual!==lang){freeLiveSession('language-mismatch');throw Error('ASR session language mismatch: expected '+lang+', got '+actual);}
  trace('open',{session:live.sessionId,lang,actual});
 }
+// Re-check the complete audio of a finalized phrase before publishing it.
+// Correction happens before translation/TTS/export, never on saved messages.
+async function publishPhrase(lang,text,audio){
+ if(!audio.length)return;
+ const detected=classify(audio,live.selected);
+ trace('phrase-language',{candidate:detected.candidate??detected.lang,lang,confidence:detected.confidence});
+ if(detected.lang&&detected.lang!==lang&&detected.confidence>=.55){
+  const previous=lang;
+  lang=detected.lang;
+  trace('reassign',{from:previous,lang,reason:'final-classification'});
+  text=(await recognize(audio,live.selected,lang)).text;
+ }else if(!text)text=(await recognize(audio,live.selected,lang)).text;
+ if(text)live.completed.push({lang,text});
+}
+function discardLive(from,to){
+ freeLiveSession('language-revision');
+ live.audio=[];live.transcript=emptyTranscript();
+ trace('reassign',{from,lang:to,reason:'draft-classification'});
+}
 async function acceptLive(lang,pcm){
- // Independent guard at the Rust C ABI boundary, regardless of decisions
- // made by the routing window. No audio can enter a foreign-language session.
- if(live.session&&live.lang!==lang)await finishLive('guard-switch');
+ if(live.session&&live.lang!==lang)throw Error('ASR routing owner mismatch');
  if(!live.session)await startLiveSession(lang);
  const actualPtr=x.tinyasr_session_lang(live.session),actual=actualPtr?str(actualPtr):null;
  if(actual!==lang){freeLiveSession('language-mismatch');throw Error('ASR session language mismatch: expected '+lang+', got '+actual);}
 
- live.audio.push(pcm);
- // Large windows are fed in the same bounded chunks as the live microphone.
- for(let i=0;i<pcm.length;i+=6400)feedLive(pcm.slice(i,i+6400));
+ // A commit event means TinyASR froze a sentence. Watch smaller chunks so
+ // recognized sentence boundaries can reset the language even if the
+ // energy segment has not ended. The Rust session itself fixes language.
+ for(let i=0;i<pcm.length;i+=3200){
+  const part=pcm.slice(i,i+3200);
+  live.audio.push(part);
+  const events=feedLive(part);
+  if(!events.some(e=>e.type==='commit'&&e.words?.length))continue;
+  const words=live.transcript.committed;
+  if(!words.length)continue;
+  const audio=joinPcm(live.audio);
+  const end=words.at(-1)?.end;
+  // Word times are relative to the session. Keep uncommitted audio for a
+  // fresh classifier; allow a small post-roll for the final phoneme.
+  const cut=Number.isFinite(end)&&end>0
+    ?Math.min(audio.length,Math.max(640,Math.round((end+.04)*16000)))
+    :audio.length;
+  const phrase=audio.slice(0,cut);
+  const remainder=joinPcm([audio.slice(cut),pcm.slice(i+part.length)]);
+  const text=transcriptText(live.transcript,true);
+  freeLiveSession('phrase-commit');live.audio=[];live.transcript=emptyTranscript();
+  await publishPhrase(lang,text,phrase);
+  trace('phrase-reset',{lang});
+  return {closed:true,remainder};
+ }
 }
 async function finishLive(reason='turn-end'){
  if(!live.session)return;
@@ -93,8 +140,8 @@ async function finishLive(reason='turn-end'){
  const lang=live.lang,audio=joinPcm(live.audio);
  try{updateTranscript(x.tinyasr_session_finish(live.session));text=transcriptText(live.transcript,true);}
  finally{freeLiveSession(reason);live.audio=[];live.transcript=emptyTranscript();}
- if(!text)text=(await recognize(audio,live.selected,lang)).text;
- if(text)live.completed.push({lang,text});
+ await publishPhrase(lang,text,audio);
+ trace('phrase-reset',{lang});
 }
 function startTurn(turn,selected){
  cancelLive('new-turn');
@@ -105,7 +152,7 @@ function startTurn(turn,selected){
    trace('detect',{candidate:detected.candidate??detected.lang,lang:detected.lang,confidence:detected.confidence,speech:detected.speech,activeSession:live.sessionId});
    return detected;
   },
-  accept:acceptLive,finish:finishLive,
+  accept:acceptLive,finish:finishLive,discard:discardLive,
   // Unknown windows are discarded locally; never retain/replay their PCM.
   unknown:async(_pcm,confidence)=>trace('unknown',{confidence})
  });

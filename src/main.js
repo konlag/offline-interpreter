@@ -55,6 +55,9 @@ function renderSpeechTrace(){
  field.textContent=speechTrace.map(e=>{
   const time=e.time;
   if(e.event==='detect')return time+' detect '+(e.candidate||'—')+' '+(Number.isFinite(e.confidence)?e.confidence.toFixed(2):'—')+' → '+(e.lang||'?')+' active #'+(e.activeSession??'—');
+  if(e.event==='reassign')return time+' reassign '+e.from+' → '+e.lang+' '+e.reason;
+  if(e.event==='phrase-reset')return time+' phrase-reset '+e.lang;
+  if(e.event==='phrase-language')return time+' phrase-language '+e.lang+' → '+(e.candidate||'?')+' '+(Number.isFinite(e.confidence)?e.confidence.toFixed(2):'—');
   if(e.event==='unknown')return time+' unknown '+(Number.isFinite(e.confidence)?e.confidence.toFixed(2):'—');
   if(e.event==='open'||e.event==='close')return time+' '+e.event+' #'+e.session+' '+e.lang+(e.actual?' actual='+e.actual:'')+(e.reason?' '+e.reason:'');
   return time+' '+e.event;

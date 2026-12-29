@@ -34,12 +34,12 @@ test('final short phrase is independently classified and flushed',async()=>{
  await worker.push(pcm(2,2));assert.equal(events.length,0);await worker.push(null,true);
  assert.deepEqual(events,[['accept','es',[2,2]],['finish']]);
 });
-test('a weak contradictory language closes the old session before further classification',async()=>{
+test('a weak contradictory language never feeds or finalizes the old draft until confirmed',async()=>{
  const {worker,events}=fixture(audio=>({lang:audio[0]===1?'ru':'es',confidence:audio[0]===1?.95:.49,speech:true}));
  await worker.push(pcm(4,1));
  await worker.push(pcm(4,2));
- assert.equal(worker.lang,null);
- assert.deepEqual(events,[['accept','ru',[1,1,1,1]],['finish']]);
+ assert.equal(worker.lang,'ru');
+ assert.deepEqual(events,[['accept','ru',[1,1,1,1]]]);
  // Two consistent weak decisions with more pending audio confirm
  // the new language instead of feeding it to the previous owner.
  await worker.push(pcm(4,2));await worker.push(null,true);
@@ -83,4 +83,47 @@ test('unknown windows are discarded and following speech keeps correct routing w
  assert.equal(events.filter(e=>e[0]==='unknown').length,3);
  assert.equal(events.filter(e=>e[0]==='finish').length,3);
  assert.equal(worker.lang,null);
+});
+
+test('a committed phrase resets language and reclassifies remaining audio before opening another session',async()=>{
+ const events=[];
+ const worker=new LanguageWindow({minSamples:4,maxSamples:8,
+  classify:audio=>({lang:audio[0]===1?'ru':'es',confidence:.95,speech:true}),
+  accept:async(lang,audio)=>{events.push(['accept',lang,[...audio]]);
+   if(audio.length===8)return {closed:true,remainder:audio.slice(4)};
+   return {closed:true,remainder:new Float32Array(0)};
+  },finish:async()=>events.push(['finish']),unknown:async()=>{}});
+ await worker.push(new Float32Array([1,1,1,1,2,2,2,2]));
+ assert.equal(worker.lang,null);
+ assert.deepEqual(events,[['accept','ru',[1,1,1,1,2,2,2,2]],['accept','es',[2,2,2,2]]]);
+ await worker.push(pcm(4,2));
+ assert.equal(worker.lang,null);
+ assert.deepEqual(events.at(-1),['accept','es',[2,2,2,2]]);
+ await worker.push(null,true);
+ assert.equal(events.filter(e=>e[0]==='finish').length,0,'already committed sessions must not be finalized again');
+});
+
+test('confirmed correction moves the one provisional phrase and re-decodes its full audio without finalizing wrong text',async()=>{
+ const events=[];
+ const worker=new LanguageWindow({minSamples:4,maxSamples:8,
+  classify:audio=>({lang:audio.length>4||audio[0]===2?'es':'ru',confidence:audio.length>4?.88:.75,speech:true}),
+  accept:async(lang,audio)=>{events.push(['draft',lang,[...audio]])},
+  finish:async(reason)=>events.push(['finish',reason]),
+  discard:async(from,to)=>events.push(['discard',from,to]),unknown:async()=>{}});
+ await worker.push(pcm(4,1));assert.equal(worker.lang,'ru');
+ await worker.push(pcm(4,2));assert.equal(worker.lang,'es');
+ assert.deepEqual(events,[['draft','ru',[1,1,1,1]],['discard','ru','es'],['draft','es',[1,1,1,1,2,2,2,2]]]);
+ await worker.push(null,true);assert.equal(worker.lang,null);
+ assert.deepEqual(events.at(-1),['finish','turn-end']);
+});
+
+test('a genuine switch between independently supported fragments preserves the earlier phrase',async()=>{
+ const events=[];
+ const worker=new LanguageWindow({minSamples:4,maxSamples:8,
+  classify:audio=>({lang:audio[0]===1?'ru':'es',confidence:.95,speech:true}),
+  accept:async(lang,audio)=>{events.push(['accept',lang,[...audio]])},
+  finish:async(reason)=>events.push(['finish',reason]),
+  discard:async()=>events.push(['discard']),unknown:async()=>{}});
+ await worker.push(pcm(4,1));await worker.push(pcm(4,2));await worker.push(null,true);
+ assert.deepEqual(events,[['accept','ru',[1,1,1,1]],['finish','language-switch'],['accept','es',[2,2,2,2]],['finish','turn-end']]);
 });
