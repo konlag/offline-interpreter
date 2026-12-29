@@ -148,3 +148,58 @@ test('long independently confident prior phrase is preserved even when the longe
  await worker.push(pcm(24000,1));await worker.push(pcm(24000,2));await worker.push(null,true);
  assert.deepEqual(events,[['accept','ru',24000],['finish','language-switch'],['accept','es',24000],['finish','turn-end']]);
 });
+
+// audio[0]: 1 = clear Russian, 2 = clear Spanish; other values are uncertain
+// windows whose `leaning` the test chooses.
+function leaningFixture(leaning){
+ return fixture(audio=>audio[0]===1||audio[0]===2
+  ?{lang:audio[0]===1?'ru':'es',candidate:audio[0]===1?'ru':'es',confidence:.95,strong:true,usable:true,leaning:audio[0]===1?'ru':'es',speech:true}
+  :{lang:null,candidate:leaning??'ru',confidence:.05,strong:false,usable:false,leaning,speech:true});
+}
+test('uncertain sound that still favors the open phrase continues it at once',async()=>{
+ const {worker,events}=leaningFixture('es');
+ await worker.push(pcm(4,2));await worker.push(pcm(4,3));
+ assert.deepEqual(events,[['accept','es',[2,2,2,2]],['accept','es',[3,3,3,3]]]);
+ await worker.push(pcm(2,3),true);
+ assert.deepEqual(events.slice(2),[['accept','es',[3,3]],['finish']]);
+});
+test('a whole window without evidence for either language continues the phrase only if its text confirms it',async()=>{
+ for(const confirmed of [true,false]){
+  const {worker,events}=leaningFixture(null),asked=[];
+  worker.confirm=async(lang,audio)=>{asked.push([lang,audio.length]);return confirmed;};
+  await worker.push(pcm(4,2));await worker.push(pcm(4,3));
+  assert.equal(events.length,1);assert.equal(worker.samples,4);
+  await worker.push(pcm(4,3));
+  assert.deepEqual(asked,[['es',8]]);
+  assert.deepEqual(events.slice(1),confirmed?[['accept','es',Array(8).fill(3)]]:[['finish'],['unknown',Array(8).fill(3)]]);
+ }
+});
+test('a short tail without evidence is not cut off the phrase, nor does it cost a decode',async()=>{
+ // The last syllable of "autobús" scored es=0.01 ru=0.03.
+ const {worker,events}=leaningFixture(null);
+ worker.confirm=async()=>assert.fail('a short tail needs no text check');
+ await worker.push(pcm(4,2));await worker.push(pcm(2,3),true);
+ assert.deepEqual(events,[['accept','es',[2,2,2,2]],['accept','es',[3,3]],['finish']]);
+});
+test('uncertain sound that favors the other language never joins the open phrase',async()=>{
+ const {worker,events}=leaningFixture('ru');
+ await worker.push(pcm(4,2));await worker.push(pcm(4,3));await worker.push(pcm(4,3));await worker.push(null,true);
+ assert.deepEqual(events,[['accept','es',[2,2,2,2]],['finish'],['unknown',Array(8).fill(3)]]);
+});
+test('uncertain sound cannot open a phrase by leaning alone',async()=>{
+ for(const leaning of ['es',null]){
+  const {worker,events}=leaningFixture(leaning);
+  await worker.push(pcm(4,3));await worker.push(pcm(4,3));await worker.push(null,true);
+  assert.deepEqual(events,[['unknown',Array(8).fill(3)]]);
+ }
+});
+test('a short earlier sentence that only leans to its language is not re-decoded as the reply',async()=>{
+ const events=[],es={lang:'es',confidence:.35,strong:false,decisive:true,usable:true,leaning:'es',speech:true,speechSamples:20000};
+ const ru={lang:'ru',confidence:.9,strong:true,usable:true,leaning:'ru',speech:true,speechSamples:24000};
+ const worker=new LanguageWindow({minSamples:24000,maxSamples:48000,
+  classify:audio=>audio.length>24000?{...ru,confidence:.63,speechSamples:44000}:audio[0]===2?es:ru,
+  accept:async(lang,audio)=>events.push(['accept',lang,audio.length]),
+  finish:async(reason)=>events.push(['finish',reason]),discard:async()=>events.push(['discard']),unknown:async()=>{}});
+ await worker.push(pcm(24000,2));await worker.push(pcm(24000,1));await worker.push(null,true);
+ assert.deepEqual(events,[['accept','es',24000],['finish','language-switch'],['accept','ru',24000],['finish','turn-end']]);
+});

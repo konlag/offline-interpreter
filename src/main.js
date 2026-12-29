@@ -59,7 +59,7 @@ function renderSpeechTrace(){
    const related=Object.entries(e.relatedScores||{}).map(([l,p])=>l+'='+p.toFixed(2)).join(' ');
    const speech=Number.isFinite(e.speechSamples)?' voice='+(e.speechSamples/16000).toFixed(2)+'s':'';
    const top=e.top?' top='+e.top+':'+e.topConfidence.toFixed(2):'';
-   return time+' detect '+(e.candidate||'—')+' '+(Number.isFinite(e.confidence)?e.confidence.toFixed(2):'—')+' → '+(e.lang||'?')+' active #'+(e.activeSession??'—')+(scores?' raw '+scores:'')+speech+top+(related?' related '+related:'');
+   return time+' detect '+(e.candidate||'—')+' '+(Number.isFinite(e.confidence)?e.confidence.toFixed(2):'—')+' → '+(e.lang||'?')+(!e.lang&&e.leaning?' ('+e.leaning+'?)':'')+' active #'+(e.activeSession??'—')+(scores?' raw '+scores:'')+speech+top+(related?' related '+related:'');
   }
   if(e.event==='capture')return time+' capture '+e.sampleRate+' Hz → 16000 Hz mono';
   if(e.event==='reassign')return time+' reassign '+e.from+' → '+e.lang+' '+e.reason;
