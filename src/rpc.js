@@ -1,3 +1,4 @@
+import {isTransientLocalError} from './offline-assets.js';
 // Each engine owns its own timeout and pending jobs. A failed translator
 // can be replaced without discarding speech recognition or model downloads.
 export class EngineRPC {
@@ -32,9 +33,17 @@ export class TranslationRouter {
    if(generation!==this.generation)throw Error('Conversation cleared');
    const direction=from+'-'+to;
    if(this.direction!==direction||!this.rpc){this.rpc?.reset();this.rpc=this.makeRpc();this.direction=direction;}
-   const rpc=this.rpc;
-   try{return await rpc.call('translate',{from,to,text});}
-   catch(e){if(generation===this.generation&&this.rpc===rpc){rpc.reset();this.rpc=null;this.direction=null;}throw e;}
+   for(let attempt=0;attempt<2;attempt++){
+    const rpc=this.rpc;
+    try{return await rpc.call('translate',{from,to,text});}
+    catch(e){
+     if(generation===this.generation&&this.rpc===rpc){rpc.reset();this.rpc=null;this.direction=null;}
+     if(attempt===0&&generation===this.generation&&isTransientLocalError(e)){
+      this.rpc=this.makeRpc();this.direction=direction;continue;
+     }
+     throw e;
+    }
+   }
   });
   this.queue=work.catch(()=>{});
   return work;

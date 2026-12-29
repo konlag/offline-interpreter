@@ -1,5 +1,6 @@
 // GPL-3.0: TinyASR C/WASM API, upstream pinned in catalog.js.
 import models from './models.json';
+import {translationFiles,modelUrl} from './offline-assets.js';
 import {localCache,modelBytes} from './cache.js';
 import {asrBase,asrFiles,asrModel} from './catalog.js';
 import {joinPcm} from './audio.js';
@@ -103,12 +104,12 @@ async function install(a,b){
  // installation does not allocate two large ONNX sessions.
  for(const [from,to] of [[a,b],[b,a]]){
   const m=models[from+'-'+to];
-  const needed=['config.json','generation_config.json','tokenizer.json','tokenizer_config.json','onnx/encoder_model_quantized.onnx','onnx/decoder_model_merged_quantized.onnx'];
+  const needed=translationFiles;
   for(const file of needed){
    if(!m.files.includes(file))throw Error('Missing model asset: '+file);
-   const url='https://huggingface.co/'+m.repo+'/resolve/'+m.revision+'/'+file;
+   const url=modelUrl(m,file);
    report(from+' → '+to+' · '+file);
-   if(!(await localCache.match(url))){const r=await fetch(url);if(!r.ok)throw Error('Download failed: '+r.status+' '+file);await localCache.put(url,r);}
+   if(!(await localCache.readable(url))){const r=await fetch(url);if(!r.ok)throw Error('Download failed: '+r.status+' '+file);await localCache.put(url,r);}
   }
  }
  return true;
