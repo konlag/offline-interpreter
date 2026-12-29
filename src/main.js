@@ -2,18 +2,46 @@ import './style.css';
 import {languages,pairKey} from './catalog.js';
 import {Microphone} from './audio.js';
 import {EngineRPC,TranslationRouter} from './rpc.js';
+import {createSpeechPlayer,installVoice,voiceInstalled} from './tts.js';
+import {voices} from './voice-catalog.js';
 const i18n={
-ru:{settings:'Настройки',interface:'Язык интерфейса',models:'Языковые пары',install:'Загрузить',ready:'Загружено',close:'Закрыть',start:'Микрофон',stop:'Стоп',placeholder:'Напишите или произнесите фразу…',send:'Перевести',need:'Сначала загрузите языковую пару',unknown:'Язык не определён. Повторите фразу.',loading:'Загрузка моделей…',listening:'Слушаю',clear:'Очистить',offline:'Офлайн',error:'Ошибка',info:'Интернет нужен только для установки моделей. Разговор не сохраняется после закрытия приложения.'},
-es:{settings:'Ajustes',interface:'Idioma de la interfaz',models:'Pares de idiomas',install:'Descargar',ready:'Instalado',close:'Cerrar',start:'Micrófono',stop:'Parar',placeholder:'Escribí o decí una frase…',send:'Traducir',need:'Descargá primero el par de idiomas',unknown:'Idioma no reconocido. Repetí la frase.',loading:'Descargando modelos…',listening:'Escuchando',clear:'Borrar',offline:'Sin conexión',error:'Error',info:'Solo se necesita internet para instalar modelos. La conversación no se guarda al cerrar la app.'},
-en:{settings:'Settings',interface:'Interface language',models:'Language pairs',install:'Download',ready:'Installed',close:'Close',start:'Microphone',stop:'Stop',placeholder:'Type or speak a phrase…',send:'Translate',need:'Download this language pair first',unknown:'Language uncertain. Please repeat.',loading:'Downloading models…',listening:'Listening',clear:'Clear',offline:'Offline',error:'Error',info:'Internet is needed only to install models. Conversations are not saved after closing the app.'}};
+ru:{voiceModels:'Голосовые модели', autoOn:'Автоозвучивание включено',autoOff:'Автоозвучивание выключено',play:'Озвучить сообщение',voiceNeed:'Загрузите голосовую модель в настройках',speaking:'Озвучиваю',ttsError:'Ошибка озвучивания',voiceNote:'Голосовые модели скачиваются отдельно. Нажмите «Загрузить» для нужных языков.',settings:'Настройки',interface:'Язык интерфейса',models:'Языковые пары',install:'Загрузить',ready:'Загружено',close:'Закрыть',start:'Микрофон',stop:'Стоп',placeholder:'Напишите или произнесите фразу…',send:'Перевести',need:'Сначала загрузите языковую пару',unknown:'Язык не определён. Повторите фразу.',loading:'Загрузка моделей…',listening:'Слушаю',clear:'Очистить',offline:'Офлайн',error:'Ошибка',info:'Интернет нужен только для установки моделей. Разговор не сохраняется после закрытия приложения.'},
+es:{voiceModels:'Modelos de voz',autoOn:'Lectura automática activada',autoOff:'Lectura automática desactivada',play:'Reproducir mensaje',voiceNeed:'Descargá el modelo de voz en Ajustes',speaking:'Reproduciendo',ttsError:'Error de voz',voiceNote:'Descargá los modelos de voz por separado para cada idioma.',settings:'Ajustes',interface:'Idioma de la interfaz',models:'Pares de idiomas',install:'Descargar',ready:'Instalado',close:'Cerrar',start:'Micrófono',stop:'Parar',placeholder:'Escribí o decí una frase…',send:'Traducir',need:'Descargá primero el par de idiomas',unknown:'Idioma no reconocido. Repetí la frase.',loading:'Descargando modelos…',listening:'Escuchando',clear:'Borrar',offline:'Sin conexión',error:'Error',info:'Solo se necesita internet para instalar modelos. La conversación no se guarda al cerrar la app.'},
+en:{voiceModels:'Voice models',autoOn:'Automatic speech on',autoOff:'Automatic speech off',play:'Speak message',voiceNeed:'Download the voice model in Settings',speaking:'Speaking',ttsError:'Speech error',voiceNote:'Download voice models separately for each language.',settings:'Settings',interface:'Interface language',models:'Language pairs',install:'Download',ready:'Installed',close:'Close',start:'Microphone',stop:'Stop',placeholder:'Type or speak a phrase…',send:'Translate',need:'Download this language pair first',unknown:'Language uncertain. Please repeat.',loading:'Downloading models…',listening:'Listening',clear:'Clear',offline:'Offline',error:'Error',info:'Internet is needed only to install models. Conversations are not saved after closing the app.'}};
 
 function read(key,def){try{return JSON.parse(localStorage.getItem(key))??def;}catch{return def;}}
 let ui=read('ui','ru'),selected=read('languages',['es','ru']),installed=read('installed',[]);
 let turns=[],drafts=['',''],liveDraft=null,uncertain=null,listening=false,starting=false,busy=0,epoch=0,micSerial=0;
 let asrQueue=Promise.resolve();
+let speechAuto=read('speechAuto',false)===true,installedVoices=[];
 if(!i18n[ui])ui='ru';if(selected.length!==2||!selected.every(v=>v in languages)||selected[0]===selected[1])selected=['es','ru'];
 const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v)),t=k=>i18n[ui][k];
 const mic=new Microphone(),app=document.querySelector('#app'),settings=document.querySelector('#settings');
+const player=createSpeechPlayer({
+ onPlaying:active=>{mic.setPlayback(active);setStatus(active?t('speaking'):listening?t('listening'):t('offline'));},
+ onError:e=>setStatus(t('ttsError')+': '+e.message)
+});
+player.setAuto(speechAuto);
+function unlockSpeech(){void player.unlock().catch(()=>{});}
+function autoReady(){return selected.every(lang=>installedVoices.includes(lang));}
+function setSpeechAuto(enabled){speechAuto=!!enabled;save('speechAuto',speechAuto);player.setAuto(speechAuto);updateButtons();}
+async function toggleSpeechAuto(){
+ unlockSpeech();
+ if(speechAuto){setSpeechAuto(false);return;}
+ if(!autoReady()){setStatus(t('voiceNeed'));openSettings();return;}
+ setSpeechAuto(true);setStatus(t('autoOn'));
+}
+function speakMessage(lang,text){
+ unlockSpeech();
+ if(!installedVoices.includes(lang)){setStatus(t('voiceNeed'));openSettings();return;}
+ void player.speak(lang,text);
+}
+async function refreshVoices(){
+ installedVoices=(await Promise.all(Object.keys(voices).map(async lang=>await voiceInstalled(lang)?lang:null))).filter(Boolean);
+ if(speechAuto&&!autoReady())setSpeechAuto(false);
+ updateButtons();
+}
+
 function onProgress(message){setStatus(message);document.querySelector('#download-status')?.replaceChildren(message);}
 const speechEngine=new EngineRPC(()=>new Worker(new URL('./engine.worker.js',import.meta.url),{type:'module'}),onProgress);
 const mt=new TranslationRouter(()=>new EngineRPC(()=>new Worker(new URL('./translator.worker.js',import.meta.url),{type:'module'}),onProgress));
@@ -21,32 +49,42 @@ function call(type,args={},transfer=[]){return speechEngine.call(type,args,trans
 const loaded=()=>installed.includes(pairKey(...selected));
 const options=(value,exclude)=>Object.entries(languages).filter(([k])=>k!==exclude).map(([k,v])=>'<option value="'+k+'"'+(k===value?' selected':'')+'>'+v+'</option>').join('');
 const eraser='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 14 9-9a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8L13 19H9L4 14Z"/><path d="m9 9 8 8M12 19h9"/></svg>';
+const speakerIcon=(muted=false)=>'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9v6h4l5 4V5L7 9H3Z"/>'+(muted?'<path d="m16 9 5 6m0-6-5 6"/>':'<path d="M16 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/>')+'</svg>';
 function pane(i){return '<section class="pane '+(i===0?'up':'')+'" aria-label="'+languages[selected[i]]+'"><div class="history" id="history'+i+'" aria-live="polite"></div><form data-side="'+i+'"><textarea rows="2" id="input'+i+'" placeholder="'+i18n[selected[i]].placeholder+'"></textarea><button class="send" type="submit" aria-label="'+t('send')+'">↑</button></form></section>';}
-function selector(i){return '<section class="selector '+(i===0?'up':'')+'"><select aria-label="'+t('interface')+' '+(i+1)+'" data-lang="'+i+'">'+options(selected[i],selected[1-i])+'</select><button type="button" class="mic" aria-label="'+t('start')+'">🎙</button><button type="button" class="erase" aria-label="'+t('clear')+'" title="'+t('clear')+'">'+eraser+'</button><button type="button" class="gear" aria-label="'+t('settings')+'">⚙</button></section>';}
+function selector(i){return '<section class="selector '+(i===0?'up':'')+'"><select aria-label="'+t('interface')+' '+(i+1)+'" data-lang="'+i+'">'+options(selected[i],selected[1-i])+'</select><button type="button" class="mic" aria-label="'+t('start')+'">🎙</button><button type="button" class="erase" aria-label="'+t('clear')+'" title="'+t('clear')+'">'+eraser+'</button><button type="button" class="auto-speaker" aria-pressed="false">'+speakerIcon(true)+'</button><button type="button" class="gear" aria-label="'+t('settings')+'">⚙</button></section>';}
 function render(){
  app.innerHTML=pane(0)+selector(0)+selector(1)+pane(1);
  for(let i=0;i<2;i++){
   const input=document.querySelector('#input'+i);input.value=drafts[i];input.addEventListener('input',()=>drafts[i]=input.value);
-  document.querySelector('[data-lang="'+i+'"]').addEventListener('change',async e=>{const lang=e.target.value;if(listening)await stopMic(false);clearConversation();selected[i]=lang;save('languages',selected);render();});
+  document.querySelector('[data-lang="'+i+'"]').addEventListener('change',async e=>{const lang=e.target.value;if(listening)await stopMic(false);clearConversation();selected[i]=lang;save('languages',selected);if(speechAuto&&!autoReady())setSpeechAuto(false);render();});
  }
- app.querySelectorAll('form').forEach(f=>f.addEventListener('submit',e=>{e.preventDefault();const i=+f.dataset.side,text=drafts[i].trim();if(!text)return;if(!loaded()){openSettings();return;}drafts[i]='';document.querySelector('#input'+i).value='';void translateTurn(selected[i],text,epoch);}));
- app.querySelectorAll('.gear').forEach(b=>b.onclick=openSettings);app.querySelectorAll('.mic').forEach((b,i)=>b.onclick=()=>toggleMic(i));app.querySelectorAll('.erase').forEach(b=>b.onclick=clearConversation);
+ app.querySelectorAll('form').forEach(f=>f.addEventListener('submit',e=>{e.preventDefault();unlockSpeech();const i=+f.dataset.side,text=drafts[i].trim();if(!text)return;if(!loaded()){openSettings();return;}drafts[i]='';document.querySelector('#input'+i).value='';void translateTurn(selected[i],text,epoch);}));
+ app.querySelectorAll('.gear').forEach(b=>b.onclick=openSettings);app.querySelectorAll('.mic').forEach((b,i)=>b.onclick=()=>toggleMic(i));app.querySelectorAll('.erase').forEach(b=>b.onclick=clearConversation);app.querySelectorAll('.auto-speaker').forEach(b=>b.onclick=toggleSpeechAuto);
  updateHistory();setStatus(loaded()?t('offline'):t('need'));updateButtons();
 }
 function updateHistory(){
  for(let i=0;i<2;i++){
   const history=document.querySelector('#history'+i);history.replaceChildren();
-  for(const turn of turns){const p=document.createElement('p');p.className=turn.source===selected[i]?'source':'translated';p.textContent=turn.source===selected[i]?turn.text:turn.translation??'…';history.append(p);}
+  for(const turn of turns){
+   const isSource=turn.source===selected[i],lang=selected[i],text=isSource?turn.text:turn.translation;
+   const p=document.createElement('p');p.className=isSource?'source':'translated';
+   const content=document.createElement('span');content.className='message-text';content.textContent=text??'…';p.append(content);
+   if(text&&(isSource||!turn.translationError)){
+    const button=document.createElement('button');button.type='button';button.className='message-speaker';button.innerHTML=speakerIcon();
+    button.setAttribute('aria-label',t('play')+' · '+languages[lang]);button.title=t('play');button.onclick=()=>speakMessage(lang,text);p.append(button);
+   }
+   history.append(p);
+  }
   if(liveDraft?.lang===selected[i]&&liveDraft.text){const p=document.createElement('p');p.className='source live-draft';p.textContent=liveDraft.text+' …';history.append(p);}
   history.scrollTop=history.scrollHeight;
  }
 }
 function setStatus(message){for(const el of app.querySelectorAll('.selector')){let span=el.querySelector('.status');if(!span){span=document.createElement('small');span.className='status';el.append(span);}span.textContent=message;}}
-function updateButtons(){app.querySelectorAll('.mic').forEach(b=>{b.textContent=uncertain?'?':listening?'■':'🎙';b.classList.toggle('live',listening);b.disabled=starting;b.setAttribute('aria-label',listening?t('stop'):t('start'));});app.querySelectorAll('select').forEach(e=>e.disabled=listening||starting||busy>0);}
+function updateButtons(){app.querySelectorAll('.auto-speaker').forEach(b=>{b.innerHTML=speakerIcon(!speechAuto);b.classList.toggle('enabled',speechAuto);b.setAttribute('aria-pressed',String(speechAuto));b.setAttribute('aria-label',speechAuto?t('autoOn'):t('autoOff'));b.title=speechAuto?t('autoOn'):t('autoOff');});app.querySelectorAll('.mic').forEach(b=>{b.textContent=uncertain?'?':listening?'■':'🎙';b.classList.toggle('live',listening);b.disabled=starting;b.setAttribute('aria-label',listening?t('stop'):t('start'));});app.querySelectorAll('select').forEach(e=>e.disabled=listening||starting||busy>0);}
 function clearConversation(){
  // A clear must invalidate asynchronous results; model caches and settings
  // are deliberately untouched, and a listening microphone can stay running.
- epoch++;turns=[];drafts=['',''];liveDraft=null;uncertain=null;busy=0;mic.discard();speechEngine.reset(Error('Conversation cleared'));mt.reset();asrQueue=Promise.resolve();
+ epoch++;player.clear();turns=[];drafts=['',''];liveDraft=null;uncertain=null;busy=0;mic.discard();speechEngine.reset(Error('Conversation cleared'));mt.reset();asrQueue=Promise.resolve();
  for(let i=0;i<2;i++){const field=document.querySelector('#input'+i);if(field)field.value='';}
  updateHistory();updateButtons();setStatus(listening?t('listening'):loaded()?t('offline'):t('need'));
 }
@@ -56,8 +94,9 @@ async function translateTurn(source,text,g){
  try{
   setStatus(source+' → '+other+' · '+(ui==='ru'?'Перевожу':ui==='es'?'Traduciendo':'Translating'));
   const result=await mt.translate(source,other,text);if(g!==epoch)return;turn.translation=result;
+  if(speechAuto&&installedVoices.includes(other))void player.speak(other,result,true);
   setStatus(listening?t('listening'):t('offline'));
- }catch(e){if(g===epoch){turn.translation=t('error')+': '+e.message;setStatus(e.message);}}
+ }catch(e){if(g===epoch){turn.translationError=true;turn.translation=t('error')+': '+e.message;setStatus(e.message);}}
  finally{if(g===epoch){busy--;updateButtons();updateHistory();}}
 }
 function uncertainHint(){return ui==='ru'?'Не уверен в языке. Нажмите микрофон нужного языка.':ui==='es'?'Idioma incierto. Tocá el micrófono del idioma correcto.':'Language uncertain. Tap the microphone for the correct language.';}
@@ -84,6 +123,7 @@ function captureEnd(_pcm,id){
 }
 async function stopMic(finalize=true){listening=false;await mic.stop(finalize);updateButtons();setStatus(t('offline'));}
 async function toggleMic(side){
+ unlockSpeech();
  if(starting)return;
  if(uncertain&&Number.isInteger(side)){
   const {pcm,langs}=uncertain;uncertain=null;updateButtons();const forced=selected[side],g=epoch;
@@ -102,8 +142,8 @@ async function toggleMic(side){
  finally{starting=false;updateButtons();}
 }
 function openSettings(){
- if(busy>0||starting)return;if(listening)void stopMic();
- settings.innerHTML='<h2>'+t('settings')+'</h2><label>'+t('interface')+'<select id="ui">'+options(ui)+'</select></label><h3>'+t('models')+'</h3><p class="note">'+t('info')+'</p><div id="pairs"></div><p id="download-status" role="status"></p><button id="clear">'+t('clear')+'</button><button id="close">'+t('close')+'</button>';
+ if(busy>0||starting)return;player.clear();if(listening)void stopMic();
+ settings.innerHTML='<h2>'+t('settings')+'</h2><label>'+t('interface')+'<select id="ui">'+options(ui)+'</select></label><h3>'+t('models')+'</h3><p class="note">'+t('info')+'</p><div id="pairs"></div><h3>'+t('voiceModels')+'</h3><p class="note">'+t('voiceNote')+'</p><div id="voices"></div><p id="download-status" role="status"></p><button id="clear">'+t('clear')+'</button><button id="close">'+t('close')+'</button>';
  document.querySelector('#ui').onchange=e=>{ui=e.target.value;save('ui',ui);render();openSettings();};
  const pairs=document.querySelector('#pairs');for(const p of [['ru','es'],['ru','en'],['es','en']]){
   const row=document.createElement('div');row.className='pack';const label=document.createElement('span');label.textContent=languages[p[0]]+' ↔ '+languages[p[1]];
@@ -111,7 +151,21 @@ function openSettings(){
   b.onclick=async()=>{for(const btn of settings.querySelectorAll('button,select'))btn.disabled=true;setStatus(t('loading'));document.querySelector('#download-status').textContent=t('loading');try{await call('install',{languages:p});installed=[...new Set([...installed,pairKey(...p)])];save('installed',installed);render();openSettings();}catch(e){document.querySelector('#download-status').textContent=e.message;for(const btn of settings.querySelectorAll('button,select'))btn.disabled=false;}};
   row.append(label,b);pairs.append(row);
  }
+ const voiceRows=document.querySelector('#voices');
+ for(const [lang,voice] of Object.entries(voices)){
+  const row=document.createElement('div');row.className='pack';
+  const label=document.createElement('span');label.textContent=languages[lang]+' · '+voice.name.split('-')[1]+' · '+Math.ceil(voice.size/1000000)+' MB';
+  const b=document.createElement('button');b.textContent=installedVoices.includes(lang)?t('ready'):t('install');
+  b.disabled=installedVoices.includes(lang);
+  b.onclick=async()=>{
+   for(const btn of settings.querySelectorAll('button,select'))btn.disabled=true;
+   setStatus(t('loading'));document.querySelector('#download-status').textContent=t('loading');
+   try{await installVoice(lang,onProgress);await refreshVoices();openSettings();}
+   catch(e){document.querySelector('#download-status').textContent=e.message;for(const btn of settings.querySelectorAll('button,select'))btn.disabled=false;}
+  };
+  row.append(label,b);voiceRows.append(row);
+ }
  document.querySelector('#clear').onclick=()=>{clearConversation();settings.close();};document.querySelector('#close').onclick=()=>settings.close();if(!settings.open)settings.showModal();
 }
-render();
-document.addEventListener("visibilitychange",()=>{if(document.hidden&&listening)void stopMic();});
+render();void refreshVoices().catch(e=>setStatus(t('ttsError')+': '+e.message));
+document.addEventListener("visibilitychange",()=>{if(document.hidden){player.clear();if(listening)void stopMic();}});

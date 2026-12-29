@@ -16,3 +16,6 @@ public/vendor/ort/
 .env.*
 local.properties
 third_party/tinyasr/**/target/
+
+public/vendor/sherpa/runtime/
+.cache/sherpa/

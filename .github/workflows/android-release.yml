@@ -133,4 +133,4 @@ jobs:
           fi
           gh release create "$TAG" "Offline-Interpreter-$VERSION.apk" SHA256SUMS \
             --target "$GITHUB_SHA" --prerelease --generate-notes --title "Offline Interpreter $TAG" \
-            --notes "Signed with the permanent Android release key. Upgrading from old debug builds requires a one-time uninstall; subsequent signed versions install over existing versions without clearing language packs."
+            --notes "Signed with the permanent Android release key. Upgrading from old debug builds requires a one-time uninstall; subsequent signed versions install over existing versions without clearing language packs. Corresponding TTS runtime sources and licenses: https://github.com/konlag/offline-interpreter/blob/main/public/vendor/sherpa/SOURCE.md"

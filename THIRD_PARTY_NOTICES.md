@@ -14,4 +14,7 @@ Copyright and license information: [upstream TinyASR](https://github.com/dkaraus
 - [AndroidX](https://android.googlesource.com/platform/frameworks/support), Apache-2.0; [Apache Cordova Android](https://github.com/apache/cordova-android), Apache-2.0. Exact native dependency versions are in `android/variables.gradle` and Gradle files.
 - Vite and other JavaScript dependencies: versions and licenses in `package-lock.json`. Sources are available from the package repositories. Build dependencies are obtained with `npm ci`.
 
-The Android APK is a debug preview, not a production-signed release. It contains JavaScript, native shell code and local inference runtimes; model files are installed separately. Build instructions and corresponding sources are in the repository.
+Android APK releases beginning with v0.1.5 are signed with the dedicated project key; these are prereleases. It contains JavaScript, native shell code and local inference runtimes; model files are installed separately. Build instructions and corresponding sources are in the repository.
+
+## Offline speech synthesis
+The TTS runtime is Sherpa-ONNX v2.0.4 (Apache-2.0), with Piper phonemize v1.6.1 and eSpeak NG (GPL-3.0), distributed in separate Web Workers. Exact source revisions, build instructions, notices, and upstream voice model cards are in [SOURCE.md](public/vendor/sherpa/SOURCE.md) and [licenses](public/vendor/sherpa/licenses/). The pinned upstream archive is checked at build time by `scripts/vendor-sherpa.py`. Voices are explicitly downloaded and validated against SHA-256, not redistributed with the APK. No network inference is used.
