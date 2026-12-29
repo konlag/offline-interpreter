@@ -3,7 +3,8 @@ import models from './models.json';
 import {localCache,modelBytes} from './cache.js';
 import {asrBase,asrFiles,asrModel} from './catalog.js';
 import {joinPcm} from './audio.js';
-import {emptyTranscript,applyAsrEvents,transcriptText,selectLiveLanguage} from './live.js';
+import {emptyTranscript,applyAsrEvents,transcriptText} from './live.js';
+import {LanguageWindow} from './language-window.js';
 let x,lid,vad,loaded={};
 const report=(message)=>postMessage({type:'progress',message});
 const str=p=>{const a=new Uint8Array(x.memory.buffer);let e=p;while(a[e])e++;return new TextDecoder().decode(a.subarray(p,e));};
@@ -28,9 +29,9 @@ function classify(pcm,selected){
  try{
   const rc=x.tinylid_detect(lid,a[0],pcm.length,c[0],out,32,prob);
   if(rc<0)throw Error('TinyLID detection failed');
-  if(rc===0)return {lang:null,confidence:0};
+  if(rc===0)return {lang:null,confidence:0,speech:false};
   const lang=str(out),confidence=new Float32Array(x.memory.buffer,prob,1)[0];
-  return {lang:selected.includes(lang)&&confidence>=0.45?lang:null,confidence};
+  return {lang:selected.includes(lang)&&Number.isFinite(confidence)&&confidence>=0.45?lang:null,confidence,speech:true};
  }finally{free(a,'tinylid');free(c,'tinylid');x.tinylid_dealloc(out,32);x.tinylid_dealloc(prob,4);}
 }
 async function recognize(pcm,selected,forced){
@@ -43,8 +44,8 @@ async function recognize(pcm,selected,forced){
  x.tinyasr_file_finish(f);drain();const text=words.map((w,i)=>(i&&!w.join?' ':'')+w.text).join('').trim();return {lang,text,confidence:detected.confidence};
  }finally{if(f)x.tinyasr_file_free(f);free(l);x.tinyasr_dealloc(err,512);}
 }
-// One bounded live session per microphone utterance. TinyLID rechecks
-// the two allowed languages as audio arrives; TinyASR itself takes one language.
+// One language per Rust session; a rolling classifier controls session
+// boundaries. It never replays already assigned speech in the other language.
 let live=null;
 function freeLiveSession(){if(live?.session){x.tinyasr_session_free(live.session);live.session=0;}}
 function cancelLive(){freeLiveSession();live=null;}
@@ -52,36 +53,48 @@ async function prepare(selected){await boot();for(const lang of selected)await l
 function updateTranscript(p){if(p)applyAsrEvents(live.transcript,JSON.parse(str(p)));}
 function feedLive(pcm){const a=put(pcm.buffer);try{updateTranscript(x.tinyasr_session_push(live.session,a[0],pcm.length));}finally{free(a);}}
 async function startLiveSession(lang){
- freeLiveSession();const m=await loadAsr(lang),l=put(new TextEncoder().encode(lang+'\0')),err=x.tinyasr_alloc(512);
+ const m=await loadAsr(lang),l=put(new TextEncoder().encode(lang+'\0')),err=x.tinyasr_alloc(512);
  try{live.session=x.tinyasr_session_new(m,l[0],x.tinyasr_clock(),1,0,err,512);if(!live.session)throw Error(str(err)||'Live ASR session failed');}
  finally{free(l);x.tinyasr_dealloc(err,512);}
- live.lang=lang;live.transcript=emptyTranscript();for(const pcm of live.chunks)feedLive(pcm);
+ live.lang=lang;live.transcript=emptyTranscript();live.audio=[];
+}
+async function acceptLive(lang,pcm){
+ if(!live.session)await startLiveSession(lang);
+ live.audio.push(pcm);
+ // Large windows are fed in the same bounded chunks as the live microphone.
+ for(let i=0;i<pcm.length;i+=6400)feedLive(pcm.slice(i,i+6400));
+}
+async function finishLive(){
+ if(!live.session)return;
+ let text;
+ const lang=live.lang,audio=joinPcm(live.audio);
+ try{updateTranscript(x.tinyasr_session_finish(live.session));text=transcriptText(live.transcript,true);}
+ finally{freeLiveSession();live.lang=null;live.audio=[];live.transcript=emptyTranscript();}
+ if(!text)text=(await recognize(audio,live.selected,lang)).text;
+ if(text)live.completed.push({lang,text});
+}
+function startTurn(turn,selected){
+ cancelLive();
+ live={turn,selected:[...selected],session:0,lang:null,transcript:emptyTranscript(),audio:[],completed:[]};
+ live.window=new LanguageWindow({
+  classify:pcm=>classify(pcm,live.selected),
+  accept:acceptLive,finish:finishLive,
+  unknown:async(pcm,confidence)=>live.completed.push({lang:null,text:'',pcm,confidence})
+ });
+}
+function liveResult(turn){
+ return {turn,lang:live.lang,text:transcriptText(live.transcript),completed:live.completed.splice(0)};
 }
 async function streamPush(turn,pcm,selected){
  await boot();
- if(live?.turn!==turn){cancelLive();live={turn,selected:[...selected],chunks:[],samples:0,lastCheck:0,lang:null,confidence:0,session:0,transcript:emptyTranscript()};}
- live.chunks.push(pcm);live.samples+=pcm.length;let restarted=false;
- // Wait for about one second of speech, then re-evaluate about once
- // per second. This avoids repeatedly classifying every audio frame.
- if(live.samples>=16000&&(!live.lastCheck||live.samples-live.lastCheck>=16000)){
-  live.lastCheck=live.samples;const detected=classify(joinPcm(live.chunks),selected);
-  const lang=selectLiveLanguage(live.lang,detected);live.confidence=detected.confidence;
-  if(lang&&lang!==live.lang){await startLiveSession(lang);restarted=true;}
- }
- if(live.session&&!restarted)feedLive(pcm);
- return {turn,lang:live.lang,text:transcriptText(live.transcript),confidence:live.confidence};
+ if(live?.turn!==turn)startTurn(turn,selected);
+ try{await live.window.push(pcm);return liveResult(turn);}
+ catch(e){cancelLive();throw e;}
 }
-async function streamFinish(turn,selected){
- if(live?.turn!==turn)return {turn,lang:null,text:''};
- try{
-  const detected=classify(joinPcm(live.chunks),selected);
-  const lang=selectLiveLanguage(live.lang,detected,true);
-  if(lang&&lang!==live.lang)await startLiveSession(lang);
-  if(!live.session)return {turn,lang:null,text:'',confidence:detected.confidence};
-  updateTranscript(x.tinyasr_session_finish(live.session));
-  const text=transcriptText(live.transcript,true);
-  return {turn,lang:live.lang,text,confidence:detected.confidence};
- }finally{cancelLive();}
+async function streamFinish(turn){
+ if(live?.turn!==turn)return {turn,lang:null,text:'',completed:[]};
+ try{await live.window.push(null,true);return liveResult(turn);}
+ finally{cancelLive();}
 }
 async function install(a,b){
  if(!models[a+'-'+b]||!models[b+'-'+a])throw Error('Unsupported pair');

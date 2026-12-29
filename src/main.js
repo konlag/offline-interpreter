@@ -64,24 +64,23 @@ function uncertainHint(){return ui==='ru'?'Не уверен в языке. На
 function enqueueSpeech(g,work){
  asrQueue=asrQueue.then(async()=>{if(g===epoch)await work();}).catch(e=>{if(g===epoch)setStatus(e.message);});
 }
+function applySpeechResult(result,g){
+ if(g!==epoch)return;
+ for(const item of result.completed||[]){
+  if(item.lang&&item.text){uncertain=null;void translateTurn(item.lang,item.text,g);}
+  else if(item.pcm){uncertain={pcm:item.pcm,langs:[...selected]};setStatus(uncertainHint());}
+ }
+ liveDraft=result.lang&&result.text?result:null;updateButtons();updateHistory();
+}
 function captureChunk(pcm,id){
  const g=epoch,turn=micSerial+':'+id+':'+g,languages=[...selected];
  enqueueSpeech(g,async()=>{
-  const result=await call('streamPush',{turn,pcm,languages},[pcm.buffer]);if(g!==epoch)return;
-  liveDraft=result.lang&&result.text?result:null;updateHistory();
+  const result=await call('streamPush',{turn,pcm,languages},[pcm.buffer]);applySpeechResult(result,g);
  });
 }
-function captureEnd(pcm,id){
+function captureEnd(_pcm,id){
  const g=epoch,turn=micSerial+':'+id+':'+g,languages=[...selected];
- enqueueSpeech(g,async()=>{
-  let result=await call('streamFinish',{turn,languages});if(g!==epoch)return;
-  // Full-context fallback if the live decoder had no committed words.
-  if(result.lang&&!result.text){const copy=pcm.slice();result=await call('recognize',{pcm:copy,languages,forced:result.lang},[copy.buffer]);if(g!==epoch)return;}
-  liveDraft=null;updateHistory();
-  if(result.lang&&result.text){uncertain=null;updateButtons();void translateTurn(result.lang,result.text,g);}
-  else if(!result.lang){uncertain={pcm,langs:languages};updateButtons();setStatus(uncertainHint());}
-  else{uncertain=null;updateButtons();setStatus(ui==='ru'?'Речь не распознана. Повторите фразу.':ui==='es'?'No se reconoció la frase. Repetila.':'No speech recognized. Please repeat.');}
- });
+ enqueueSpeech(g,async()=>applySpeechResult(await call('streamFinish',{turn,languages}),g));
 }
 async function stopMic(finalize=true){listening=false;await mic.stop(finalize);updateButtons();setStatus(t('offline'));}
 async function toggleMic(side){
@@ -94,9 +93,11 @@ async function toggleMic(side){
  if(!loaded()){openSettings();return;}
  starting=true;updateButtons();const g=epoch;micSerial++;
  try{
+  setStatus(t('loading'));
+  await call('prepare',{languages:[...selected]});
+  if(g!==epoch)return;
   await mic.start(captureEnd,e=>setStatus(e.message),captureChunk);
   listening=true;setStatus(t('listening'));
-  enqueueSpeech(g,()=>call('prepare',{languages:[...selected]}));
  }catch(e){setStatus(e.name==='NotAllowedError'?(ui==='ru'?'Нет доступа к микрофону. Проверьте разрешения Android.':ui==='es'?'Sin permiso de micrófono. Revisá los permisos.':'Microphone permission denied. Check app permissions.'):e.message);}
  finally{starting=false;updateButtons();}
 }
