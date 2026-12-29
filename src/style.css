@@ -43,3 +43,5 @@
  .far-keyboard-open .pane:not(.up) .send{min-height:34px}
  .far-keyboard-open .selector button,.far-keyboard-open .selector select{height:38px;min-height:38px;padding:3px}
 }
+.save-conversation{margin-top:18px;min-height:44px;font-weight:600}
+.save-conversation input{width:22px;height:22px;flex:0 0 22px;accent-color:var(--accent)}

@@ -8,7 +8,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = CAPBridgeViewController()
+        window?.rootViewController = InterpreterViewController()
         window?.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
@@ -38,5 +38,45 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
         SceneDelegateProxy.shared.scene(scene, continue: userActivity)
+    }
+}
+
+// A local file export, available in Files > On My iPhone > Offline Interpreter.
+class InterpreterViewController: CAPBridgeViewController {
+    override func capacitorDidLoad() {
+        bridge?.registerPluginInstance(ConversationStoragePlugin())
+    }
+}
+
+@objc(ConversationStoragePlugin)
+class ConversationStoragePlugin: CAPPlugin, CAPBridgedPlugin {
+    let identifier = "ConversationStoragePlugin"
+    let jsName = "ConversationStorage"
+    let pluginMethods = [CAPPluginMethod(name: "save", returnType: CAPPluginReturnPromise)]
+
+    @objc func save(_ call: CAPPluginCall) {
+        guard let name = call.getString("name"),
+              name.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}\.txt$"#, options: .regularExpression) != nil,
+              let text = call.getString("text") else {
+            call.reject("Invalid transcript")
+            return
+        }
+        do {
+            let manager = FileManager.default
+            let documents = try manager.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let downloads = documents.appendingPathComponent("Downloads", isDirectory: true)
+            try manager.createDirectory(at: downloads, withIntermediateDirectories: true)
+            let stem = String(name.dropLast(4))
+            var file = downloads.appendingPathComponent(name)
+            var index = 1
+            while manager.fileExists(atPath: file.path) {
+                file = downloads.appendingPathComponent("\(stem)-\(index).txt")
+                index += 1
+            }
+            try Data(text.utf8).write(to: file, options: .atomic)
+            call.resolve(["name": file.lastPathComponent])
+        } catch {
+            call.reject("Could not save transcript to Downloads")
+        }
     }
 }

@@ -25,7 +25,7 @@ export class Microphone{
   try{
    this.stream=stream;this.ctx=new AudioContext();await this.ctx.resume();this.source=this.ctx.createMediaStreamSource(stream);this.processor=this.ctx.createScriptProcessor(4096,1,1);this.sink=this.ctx.createGain();this.sink.gain.value=0;
    this.segmenter=new Segmenter(this.ctx.sampleRate,onChunk,onUtterance);
-   this.processor.onaudioprocess=e=>{try{if(this.playback||performance.now()<(this.resumeAfter||0))return;this.segmenter.push(e.inputBuffer.getChannelData(0).slice());}catch(err){onError(err);}};
+   this.processor.onaudioprocess=e=>{try{if(this.exportPaused||this.playback||performance.now()<(this.resumeAfter||0))return;this.segmenter.push(e.inputBuffer.getChannelData(0).slice());}catch(err){onError(err);}};
    this.source.connect(this.processor);this.processor.connect(this.sink);this.sink.connect(this.ctx.destination);
   }catch(e){stream.getTracks().forEach(t=>t.stop());await this.ctx?.close();this.stream=null;throw e;}
  }
@@ -34,6 +34,7 @@ export class Microphone{
   if(active)this.segmenter?.finish();
   else{this.segmenter?.discard();this.resumeAfter=performance.now()+250;}
  }
+ pauseForExport(active){this.exportPaused=active;if(active)this.segmenter?.finish();}
  discard(){this.segmenter?.discard();}
  async stop(finalize=true){if(!this.stream)return;if(finalize)this.segmenter?.finish();else this.discard();this.processor?.disconnect();this.source?.disconnect();this.sink?.disconnect();this.stream.getTracks().forEach(t=>t.stop());await this.ctx?.close();this.stream=null;}
 }
