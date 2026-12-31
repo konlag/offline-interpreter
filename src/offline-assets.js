@@ -26,5 +26,5 @@ export async function readBlobInChunks(blob,{chunkSize=8*1024*1024}={}){
  return out.buffer;
 }
 export function isTransientLocalError(error){
- return /network error|failed to fetch|error loading local runtime|engine worker failed|local cache read failed/i.test(String(error?.message??error));
+ return /network error|failed to fetch|error loading local runtime|engine worker failed|engine worker message failed|engine timeout|local cache read failed/i.test(String(error?.message??error));
 }

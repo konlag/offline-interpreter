@@ -1,7 +1,46 @@
 import {readBlobInChunks,basename} from './offline-assets.js';
-const dbPromise=new Promise((resolve,reject)=>{const req=indexedDB.open('offline-models-v1',1);req.onupgradeneeded=()=>req.result.createObjectStore('files');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+import {withDeadline} from './lifecycle.js';
+let dbInstance=null,opening=null;
+function reopen(db){if(dbInstance===db){dbInstance=null;try{db.close?.();}catch{}}}
+async function getDb(){
+ if(dbInstance)return dbInstance;
+ if(!opening){
+  let stale=false;
+  const request=new Promise((resolve,reject)=>{
+   const req=indexedDB.open('offline-models-v1',1);
+   req.onupgradeneeded=()=>req.result.createObjectStore('files');
+   req.onsuccess=()=>{
+    const db=req.result;
+    if(stale){db.close?.();return;}
+    db.onclose=()=>reopen(db);db.onversionchange=()=>reopen(db);
+    dbInstance=db;resolve(db);
+   };
+   req.onerror=()=>reject(req.error||Error('Local cache open failed'));
+   req.onblocked=()=>reject(Error('Local cache is blocked'));
+  });
+  opening=withDeadline(request,15000,'Local cache open timed out').catch(e=>{stale=true;throw e;}).finally(()=>{opening=null;});
+ }
+ return opening;
+}
 const keyOf=k=>typeof k==='string'?k:k.url;
-async function get(k){const db=await dbPromise;return new Promise((resolve,reject)=>{const req=db.transaction('files').objectStore('files').get(keyOf(k));req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});}
+async function get(k){
+ let last;
+ for(let attempt=0;attempt<2;attempt++){
+  let db;
+  try{
+   db=await getDb();
+   return await withDeadline(new Promise((resolve,reject)=>{
+    const tx=db.transaction('files'),req=tx.objectStore('files').get(keyOf(k));
+    req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error||Error('Local cache read failed'));
+    tx.onabort=()=>reject(tx.error||Error('Local cache read aborted'));
+   }),20000,'Local cache read timed out');
+  }catch(e){
+   last=e;
+   if(db)reopen(db);
+  }
+ }
+ throw Error('Local cache read failed: '+String(last?.message||last));
+}
 const label=k=>basename(keyOf(k));
 async function readRecord(k,first){
  let record=first,last;
@@ -45,7 +84,7 @@ export const localCache={
    return true;
   }catch{return false;}
  },
- async put(k,response){const record={blob:await response.blob(),headers:[...response.headers]};const db=await dbPromise;await new Promise((resolve,reject)=>{const t=db.transaction('files','readwrite');t.objectStore('files').put(record,keyOf(k));t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error);});}
+ async put(k,response){const record={blob:await response.blob(),headers:[...response.headers]};const db=await getDb();await withDeadline(new Promise((resolve,reject)=>{const t=db.transaction('files','readwrite');t.objectStore('files').put(record,keyOf(k));t.oncomplete=resolve;t.onerror=()=>reject(t.error);t.onabort=()=>reject(t.error);}),60000,'Local cache write timed out');}
 };
 export async function modelBytes(url,allowDownload=false){
  let r=await localCache.match(url);

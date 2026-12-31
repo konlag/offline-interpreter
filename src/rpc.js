@@ -25,22 +25,36 @@ export class EngineRPC {
  }
 }
 export class TranslationRouter {
- constructor(makeRpc){this.makeRpc=makeRpc;this.rpc=null;this.direction=null;this.queue=Promise.resolve();this.generation=0;}
- reset(){this.generation++;this.rpc?.reset();this.rpc=null;this.direction=null;this.queue=Promise.resolve();}
+ constructor(makeRpc){this.makeRpc=makeRpc;this.rpc=null;this.direction=null;this.queue=Promise.resolve();this.generation=0;this.lifecycle=0;this.suspended=false;this.waiters=new Set();}
+ wake(){for(const wake of this.waiters)wake();this.waiters.clear();}
+ release(){this.rpc?.reset();this.rpc=null;this.direction=null;}
+ suspend(){if(this.suspended)return;this.suspended=true;this.lifecycle++;this.release();}
+ resume(){if(!this.suspended)return;this.suspended=false;this.wake();}
+ reset(){this.generation++;this.release();this.queue=Promise.resolve();this.wake();}
+ async waitActive(generation){
+  while(this.suspended&&generation===this.generation)await new Promise(resolve=>this.waiters.add(resolve));
+  if(generation!==this.generation)throw Error('Conversation cleared');
+ }
  translate(from,to,text){
   const generation=this.generation;
   const work=this.queue.then(async()=>{
-   if(generation!==this.generation)throw Error('Conversation cleared');
    const direction=from+'-'+to;
-   if(this.direction!==direction||!this.rpc){this.rpc?.reset();this.rpc=this.makeRpc();this.direction=direction;}
-   for(let attempt=0;attempt<2;attempt++){
-    const rpc=this.rpc;
-    try{return await rpc.call('translate',{from,to,text});}
-    catch(e){
-     if(generation===this.generation&&this.rpc===rpc){rpc.reset();this.rpc=null;this.direction=null;}
-     if(attempt===0&&generation===this.generation&&isTransientLocalError(e)){
-      this.rpc=this.makeRpc();this.direction=direction;continue;
-     }
+   let attempt=0;
+   while(true){
+    await this.waitActive(generation);
+    if(this.suspended)continue;
+    if(this.direction!==direction||!this.rpc){this.release();this.rpc=this.makeRpc();this.direction=direction;}
+    const rpc=this.rpc,lifecycle=this.lifecycle;
+    try{
+     const result=await rpc.call('translate',{from,to,text});
+     if(generation!==this.generation)throw Error('Conversation cleared');
+     if(lifecycle!==this.lifecycle)continue;
+     return result;
+    }catch(e){
+     if(generation!==this.generation)throw Error('Conversation cleared');
+     if(lifecycle!==this.lifecycle)continue;
+     if(this.rpc===rpc)this.release();
+     if(attempt++===0&&isTransientLocalError(e))continue;
      throw e;
     }
    }

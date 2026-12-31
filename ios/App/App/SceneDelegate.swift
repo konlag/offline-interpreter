@@ -1,4 +1,5 @@
 import UIKit
+import WebKit
 import Capacitor
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -18,10 +19,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     // Re-enable the system idle timer whenever the scene is not active.
     func sceneDidBecomeActive(_ scene: UIScene) {
         UIApplication.shared.isIdleTimerDisabled = true
+        notifyWebLifecycle(true)
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
+        notifyWebLifecycle(false)
         UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    private func notifyWebLifecycle(_ active: Bool) {
+        guard let controller = window?.rootViewController as? CAPBridgeViewController else { return }
+        controller.webView?.evaluateJavaScript("window.dispatchEvent(new CustomEvent('interpreter-native-lifecycle',{detail:{active:\(active)}}));", completionHandler: nil)
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {

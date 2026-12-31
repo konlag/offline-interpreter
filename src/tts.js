@@ -1,3 +1,5 @@
+import {AudioPlayback} from './playback.js';
+import {withDeadline} from './lifecycle.js';
 import {voices} from './voice-catalog.js';
 import {localCache} from './cache.js';
 import {EngineRPC} from './rpc.js';
@@ -62,29 +64,8 @@ export class LocalTts {
   finally{if(g===this.generation)this.idle=setTimeout(()=>this.release(),10000);}
  }
 }
-export class AudioPlayback {
- constructor(onPlaying=()=>{}){this.onPlaying=onPlaying;this.source=null;this.context=null;}
- async unlock(){
-  if(!this.context||this.context.state==='closed')this.context=new AudioContext();
-  if(this.context.state!=='running')await this.context.resume();
- }
- stop(){try{this.source?.stop();}catch{}}
- async play({samples,sampleRate}){
-  if(!this.context||this.context.state!=='running')throw Error('Audio is locked. Tap the speaker again.');
-  if(!samples?.length||!sampleRate)throw Error('Empty audio');
-  const ctx=this.context,buffer=ctx.createBuffer(1,samples.length,sampleRate);
-  buffer.copyToChannel(samples,0);
-  await new Promise((resolve,reject)=>{
-   const source=ctx.createBufferSource();this.source=source;source.buffer=buffer;source.connect(ctx.destination);
-   let done=false;
-   const finish=(error)=>{if(done)return;done=true;if(this.source===source){this.source=null;this.onPlaying(false);}source.disconnect();error?reject(error):resolve();};
-   source.onended=()=>finish();
-   try{this.onPlaying(true);source.start();}catch(e){finish(e);}
-  });
- }
-}
 export function createSpeechPlayer({onPlaying,onError}={}){
  const tts=new LocalTts(),audio=new AudioPlayback(onPlaying);
- const queue=new PlaybackQueue({synthesize:(lang,text)=>tts.synthesize(lang,text),play:a=>audio.play(a),interrupt:()=>audio.stop(),reset:()=>tts.reset(),onError});
- return {unlock:()=>audio.unlock(),speak:(lang,text,auto=false)=>queue.enqueue(lang,text,auto),setAuto:enabled=>queue.setAuto(enabled),clear:()=>queue.clear()};
+ const queue=new PlaybackQueue({synthesize:async(lang,text)=>{const generation=tts.generation;try{return await withDeadline(tts.synthesize(lang,text),180000,'Speech synthesis timed out');}catch(e){if(generation===tts.generation)tts.reset();throw e;}},play:a=>audio.play(a),interrupt:()=>audio.stop(),reset:()=>tts.reset(),onError});
+ return {unlock:()=>audio.unlock(),speak:(lang,text,auto=false)=>queue.enqueue(lang,text,auto),setAuto:enabled=>queue.setAuto(enabled),clear:()=>queue.clear(),suspend:()=>{queue.clear();audio.close();}};
 }

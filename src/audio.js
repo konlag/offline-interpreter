@@ -1,3 +1,4 @@
+import {withDeadline,closeAudioContext} from './lifecycle.js';
 // Audio stays on the device. A bounded energy segmenter forwards chunks
 // while a speaker is talking, and emits a complete utterance after a pause.
 // Windowed-sinc low-pass before downsampling, matching the TinyLID
@@ -53,14 +54,40 @@ export class Segmenter {
  finish(){if(this.active){this.emit();this.onEnd(resample(joinPcm(this.chunks),this.rate),this.id);}this.discard();}
 }
 export class Microphone{
+ constructor(){this.revision=0;}
  async start(onUtterance,onError,onChunk=()=>{}){
-  const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,noiseSuppression:true,echoCancellation:true,autoGainControl:true}});
+  this.stop(false);
+  const revision=this.revision;
+  const current=()=>revision===this.revision;
+  let stream,ctx;
   try{
-   this.stream=stream;this.ctx=new AudioContext();await this.ctx.resume();this.source=this.ctx.createMediaStreamSource(stream);this.processor=this.ctx.createScriptProcessor(4096,1,1);this.sink=this.ctx.createGain();this.sink.gain.value=0;
-   this.segmenter=new Segmenter(this.ctx.sampleRate,onChunk,onUtterance);
-   this.processor.onaudioprocess=e=>{try{if(this.exportPaused||this.playback||performance.now()<(this.resumeAfter||0))return;this.segmenter.push(e.inputBuffer.getChannelData(0).slice());}catch(err){onError(err);}};
-   this.source.connect(this.processor);this.processor.connect(this.sink);this.sink.connect(this.ctx.destination);
-  }catch(e){stream.getTracks().forEach(t=>t.stop());await this.ctx?.close();this.stream=null;throw e;}
+   const request=navigator.mediaDevices.getUserMedia({audio:{channelCount:1,noiseSuppression:true,echoCancellation:true,autoGainControl:true}}).then(value=>{if(!current())value.getTracks().forEach(t=>t.stop());return value;});
+   stream=await withDeadline(request,30000,'Microphone permission or capture timed out');
+   if(!current())return false;
+   this.stream=stream;ctx=this.ctx=new AudioContext();
+   await withDeadline(ctx.resume(),8000,'Microphone audio context did not start');
+   if(!current())return false;
+   if(ctx.state!=='running')throw Error('Microphone audio context is not running');
+   this.source=ctx.createMediaStreamSource(stream);this.processor=ctx.createScriptProcessor(4096,1,1);this.sink=ctx.createGain();this.sink.gain.value=0;
+   this.segmenter=new Segmenter(ctx.sampleRate,onChunk,onUtterance);
+   let lastFrame=performance.now(),mutedSince=null;
+   this.processor.onaudioprocess=e=>{if(!current())return;lastFrame=performance.now();try{if(this.exportPaused||this.playback||performance.now()<(this.resumeAfter||0))return;this.segmenter.push(e.inputBuffer.getChannelData(0).slice());}catch(err){onError(err);}};
+   for(const track of stream.getTracks())track.addEventListener?.('ended',()=>{if(current())onError(Error('Microphone stream ended'));},{once:true});
+   if(stream.getTracks().some(t=>t.readyState==='ended'))throw Error('Microphone stream ended');
+   this.source.connect(this.processor);this.processor.connect(this.sink);this.sink.connect(ctx.destination);
+   this.watchdog=setInterval(()=>{
+    if(!current())return;
+    const now=performance.now(),muted=stream.getTracks().some(t=>t.muted);
+    mutedSince=muted?(mutedSince??now):null;
+    if(now-lastFrame>8000||(mutedSince!==null&&now-mutedSince>8000)){
+     clearInterval(this.watchdog);onError(Error('Microphone stopped receiving audio'));
+    }
+   },2000);
+   return true;
+  }catch(e){
+   if(!current())return false;
+   this.stop(false);throw e;
+  }
  }
  setPlayback(active){
   this.playback=active;
@@ -69,5 +96,18 @@ export class Microphone{
  }
  pauseForExport(active){this.exportPaused=active;if(active)this.segmenter?.finish();}
  discard(){this.segmenter?.discard();}
- async stop(finalize=true){if(!this.stream)return;if(finalize)this.segmenter?.finish();else this.discard();this.processor?.disconnect();this.source?.disconnect();this.sink?.disconnect();this.stream.getTracks().forEach(t=>t.stop());await this.ctx?.close();this.stream=null;}
+ stop(finalize=true){
+  // Release hardware and invalidate outstanding getUserMedia/resume calls now,
+  // not after AudioContext.close(), which can hang while the document is hidden.
+  this.revision++;clearInterval(this.watchdog);this.watchdog=null;
+  const {stream,ctx,processor,source,sink,segmenter}=this;
+  this.stream=this.ctx=this.processor=this.source=this.sink=this.segmenter=null;
+  if(processor)processor.onaudioprocess=null;
+  try{if(finalize)segmenter?.finish();else segmenter?.discard();}
+  finally{
+   for(const node of [processor,source,sink])try{node?.disconnect();}catch{}
+   for(const track of stream?.getTracks()||[])try{track.stop();}catch{}
+   closeAudioContext(ctx);
+  }
+ }
 }

@@ -1,6 +1,7 @@
 import './style.css';
 import {languages,pairKey} from './catalog.js';
 import {Microphone} from './audio.js';
+import {bindForeground} from './lifecycle.js';
 import {EngineRPC,TranslationRouter} from './rpc.js';
 import {createSpeechPlayer,installVoice,voiceInstalled} from './tts.js';
 import {voices} from './voice-catalog.js';
@@ -8,14 +9,15 @@ import {FarSideKeyboard} from './keyboard.js';
 import {exportBeforeClear} from './transcript.js';
 import {saveTranscript} from './save-transcript.js';
 const i18n={
-ru:{saveConversation:'Сохранять беседу перед очисткой',saveNote:'TXT с оригиналами и переводами в папке «Загрузки». Файл остаётся на устройстве после очистки.',saveWorking:'Сохраняю беседу…',saveDone:'Сохранено',saveError:'Не удалось сохранить беседу. История не очищена.',noTranslation:'[Перевод недоступен]',diagnostic:'Диагностика распознавания',diagNote:'Локальный журнал языков и сессий, без аудио или текста. Open — открытие, close — освобождение сессии.',repair:'Проверить / восстановить',voiceModels:'Голосовые модели', autoOn:'Автоозвучивание включено',autoOff:'Автоозвучивание выключено',play:'Озвучить сообщение',voiceNeed:'Загрузите голосовую модель в настройках',speaking:'Озвучиваю',ttsError:'Ошибка озвучивания',voiceNote:'Голосовые модели скачиваются отдельно. Нажмите «Загрузить» для нужных языков.',settings:'Настройки',interface:'Язык интерфейса',models:'Языковые пары',install:'Загрузить',ready:'Загружено',close:'Закрыть',start:'Микрофон',stop:'Стоп',placeholder:'Напишите или произнесите фразу…',send:'Перевести',need:'Сначала загрузите языковую пару',loading:'Загрузка моделей…',listening:'Слушаю',clear:'Очистить',offline:'Офлайн',error:'Ошибка',info:'Интернет нужен только для установки моделей. Без экспорта история исчезает после закрытия приложения.'},
-es:{saveConversation:'Guardar la conversación antes de borrar',saveNote:'TXT con originales y traducciones en Descargas. El archivo permanece en el dispositivo.',saveWorking:'Guardando conversación…',saveDone:'Guardado',saveError:'No se pudo guardar. La conversación no se borró.',noTranslation:'[Traducción no disponible]',diagnostic:'Diagnóstico de reconocimiento',diagNote:'Registro local de idiomas y sesiones, sin audio ni texto. Open — apertura, close — liberación.',repair:'Verificar / reparar',voiceModels:'Modelos de voz',autoOn:'Lectura automática activada',autoOff:'Lectura automática desactivada',play:'Reproducir mensaje',voiceNeed:'Descargá el modelo de voz en Ajustes',speaking:'Reproduciendo',ttsError:'Error de voz',voiceNote:'Descargá los modelos de voz por separado para cada idioma.',settings:'Ajustes',interface:'Idioma de la interfaz',models:'Pares de idiomas',install:'Descargar',ready:'Instalado',close:'Cerrar',start:'Micrófono',stop:'Parar',placeholder:'Escribí o decí una frase…',send:'Traducir',need:'Descargá primero el par de idiomas',loading:'Descargando modelos…',listening:'Escuchando',clear:'Borrar',offline:'Sin conexión',error:'Error',info:'Solo se necesita internet para instalar modelos. Sin exportar, la conversación desaparece al cerrar la app.'},
-en:{saveConversation:'Save conversation before clearing',saveNote:'TXT with the original messages and translations in Downloads. The file stays on the device.',saveWorking:'Saving conversation…',saveDone:'Saved',saveError:'Could not save. Conversation was not cleared.',noTranslation:'[Translation unavailable]',diagnostic:'Recognition diagnostics',diagNote:'Local language and session log, no audio or text. Open starts a session; close releases it.',repair:'Verify / repair',voiceModels:'Voice models',autoOn:'Automatic speech on',autoOff:'Automatic speech off',play:'Speak message',voiceNeed:'Download the voice model in Settings',speaking:'Speaking',ttsError:'Speech error',voiceNote:'Download voice models separately for each language.',settings:'Settings',interface:'Interface language',models:'Language pairs',install:'Download',ready:'Installed',close:'Close',start:'Microphone',stop:'Stop',placeholder:'Type or speak a phrase…',send:'Translate',need:'Download this language pair first',loading:'Downloading models…',listening:'Listening',clear:'Clear',offline:'Offline',error:'Error',info:'Internet is needed only to install models. Without export, conversations are lost when the app closes.'}};
+ru:{saveConversation:'Сохранять беседу перед очисткой',saveNote:'TXT с оригиналами и переводами в папке «Загрузки». Файл остаётся на устройстве после очистки.',saveWorking:'Сохраняю беседу…',saveDone:'Сохранено',saveError:'Не удалось сохранить беседу. История не очищена.',noTranslation:'[Перевод недоступен]',diagnostic:'Диагностика распознавания',diagNote:'Локальный журнал языков и сессий, без аудио или текста. Open — открытие, close — освобождение сессии.',repair:'Проверить / восстановить',voiceModels:'Голосовые модели', autoOn:'Автоозвучивание включено',autoOff:'Автоозвучивание выключено',play:'Озвучить сообщение',voiceNeed:'Загрузите голосовую модель в настройках',speaking:'Озвучиваю',ttsError:'Ошибка озвучивания',voiceNote:'Голосовые модели скачиваются отдельно. Нажмите «Загрузить» для нужных языков.',settings:'Настройки',interface:'Язык интерфейса',models:'Языковые пары',install:'Загрузить',ready:'Загружено',close:'Закрыть',start:'Микрофон',stop:'Стоп',placeholder:'Напишите или произнесите фразу…',send:'Перевести',need:'Сначала загрузите языковую пару',paused:'Микрофон приостановлен',loading:'Загрузка моделей…',listening:'Слушаю',clear:'Очистить',offline:'Офлайн',error:'Ошибка',info:'Интернет нужен только для установки моделей. Без экспорта история исчезает после закрытия приложения.'},
+es:{saveConversation:'Guardar la conversación antes de borrar',saveNote:'TXT con originales y traducciones en Descargas. El archivo permanece en el dispositivo.',saveWorking:'Guardando conversación…',saveDone:'Guardado',saveError:'No se pudo guardar. La conversación no se borró.',noTranslation:'[Traducción no disponible]',diagnostic:'Diagnóstico de reconocimiento',diagNote:'Registro local de idiomas y sesiones, sin audio ni texto. Open — apertura, close — liberación.',repair:'Verificar / reparar',voiceModels:'Modelos de voz',autoOn:'Lectura automática activada',autoOff:'Lectura automática desactivada',play:'Reproducir mensaje',voiceNeed:'Descargá el modelo de voz en Ajustes',speaking:'Reproduciendo',ttsError:'Error de voz',voiceNote:'Descargá los modelos de voz por separado para cada idioma.',settings:'Ajustes',interface:'Idioma de la interfaz',models:'Pares de idiomas',install:'Descargar',ready:'Instalado',close:'Cerrar',start:'Micrófono',stop:'Parar',placeholder:'Escribí o decí una frase…',send:'Traducir',need:'Descargá primero el par de idiomas',paused:'Micrófono en pausa',loading:'Descargando modelos…',listening:'Escuchando',clear:'Borrar',offline:'Sin conexión',error:'Error',info:'Solo se necesita internet para instalar modelos. Sin exportar, la conversación desaparece al cerrar la app.'},
+en:{saveConversation:'Save conversation before clearing',saveNote:'TXT with the original messages and translations in Downloads. The file stays on the device.',saveWorking:'Saving conversation…',saveDone:'Saved',saveError:'Could not save. Conversation was not cleared.',noTranslation:'[Translation unavailable]',diagnostic:'Recognition diagnostics',diagNote:'Local language and session log, no audio or text. Open starts a session; close releases it.',repair:'Verify / repair',voiceModels:'Voice models',autoOn:'Automatic speech on',autoOff:'Automatic speech off',play:'Speak message',voiceNeed:'Download the voice model in Settings',speaking:'Speaking',ttsError:'Speech error',voiceNote:'Download voice models separately for each language.',settings:'Settings',interface:'Interface language',models:'Language pairs',install:'Download',ready:'Installed',close:'Close',start:'Microphone',stop:'Stop',placeholder:'Type or speak a phrase…',send:'Translate',need:'Download this language pair first',paused:'Microphone paused',loading:'Downloading models…',listening:'Listening',clear:'Clear',offline:'Offline',error:'Error',info:'Internet is needed only to install models. Without export, conversations are lost when the app closes.'}};
 
 function read(key,def){try{return JSON.parse(localStorage.getItem(key))??def;}catch{return def;}}
 let ui=read('ui','ru'),selected=read('languages',['es','ru']),installed=read('installed',[]);
 let turns=[],drafts=['',''],liveDraft=null,listening=false,starting=false,stopping=false,busy=0,epoch=0,micSerial=0;
-let asrQueue=Promise.resolve();
+let asrQueue=Promise.resolve(),asrGeneration=0,startGeneration=0;
+let foreground=!document.hidden,micWanted=false,installing=false,captureRecovery=1;
 let speechTrace=[];
 let farKeyboard=null;
 let speechAuto=read('speechAuto',false)===true,installedVoices=[];
@@ -24,11 +26,11 @@ if(!i18n[ui])ui='ru';if(selected.length!==2||!selected.every(v=>v in languages)|
 const save=(k,v)=>localStorage.setItem(k,JSON.stringify(v)),t=k=>i18n[ui][k];
 const mic=new Microphone(),app=document.querySelector('#app'),settings=document.querySelector('#settings');
 const player=createSpeechPlayer({
- onPlaying:active=>{mic.setPlayback(active);setStatus(active?t('speaking'):listening?t('listening'):t('offline'));},
- onError:e=>setStatus(t('ttsError')+': '+e.message)
+ onPlaying:active=>{mic.setPlayback(active);if(!foreground)return;setStatus(active?t('speaking'):listening?t('listening'):t('offline'));},
+ onError:e=>{if(foreground)setStatus(t('ttsError')+': '+e.message);}
 });
 player.setAuto(speechAuto);
-function unlockSpeech(){void player.unlock().catch(()=>{});}
+function unlockSpeech(){if(foreground)void player.unlock().catch(()=>{});}
 function autoReady(){return selected.every(lang=>installedVoices.includes(lang));}
 function setSpeechAuto(enabled){speechAuto=!!enabled;save('speechAuto',speechAuto);player.setAuto(speechAuto);updateButtons();}
 async function toggleSpeechAuto(){
@@ -38,7 +40,7 @@ async function toggleSpeechAuto(){
  setSpeechAuto(true);setStatus(t('autoOn'));
 }
 function speakMessage(lang,text){
- if(savingConversation)return;unlockSpeech();
+ if(savingConversation||!foreground)return;unlockSpeech();
  if(!installedVoices.includes(lang)){setStatus(t('voiceNeed'));openSettings();return;}
  void player.speak(lang,text);
 }
@@ -79,7 +81,7 @@ function addSpeechTrace(event){
 }
 const speechEngine=new EngineRPC(()=>new Worker(new URL('./engine.worker.js',import.meta.url),{type:'module'}),onProgress,addSpeechTrace);
 const mt=new TranslationRouter(()=>new EngineRPC(()=>new Worker(new URL('./translator.worker.js',import.meta.url),{type:'module'}),onProgress));
-function call(type,args={},transfer=[]){return speechEngine.call(type,args,transfer,type==='install'?600000:90000);}
+function call(type,args={},transfer=[]){return speechEngine.call(type,args,transfer,type==='install'?600000:type==='prepare'?90000:45000);}
 const loaded=()=>installed.includes(pairKey(...selected));
 const options=(value,exclude)=>Object.entries(languages).filter(([k])=>k!==exclude).map(([k,v])=>'<option value="'+k+'"'+(k===value?' selected':'')+'>'+v+'</option>').join('');
 const eraser='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 14 9-9a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8L13 19H9L4 14Z"/><path d="m9 9 8 8M12 19h9"/></svg>';
@@ -96,7 +98,7 @@ function render(){
  const topInput=document.querySelector('#input0'),topForm=topInput.closest('form');
  farKeyboard=new FarSideKeyboard({container:document.querySelector('#far-keyboard'),input:topInput,app,lang:selected[0],onChange:value=>drafts[0]=value,onSubmit:()=>typeof topForm.requestSubmit==='function'?topForm.requestSubmit():topForm.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))});
  document.querySelector('#input1').addEventListener('focus',()=>farKeyboard?.close());
- app.querySelectorAll('form').forEach(f=>f.addEventListener('submit',e=>{e.preventDefault();if(savingConversation)return;unlockSpeech();const i=+f.dataset.side,text=drafts[i].trim();if(i===0)farKeyboard?.close();if(!text)return;if(!loaded()){openSettings();return;}drafts[i]='';const input=document.querySelector('#input'+i);input.value='';input.setSelectionRange(0,0);void translateTurn(selected[i],text,epoch);}));
+ app.querySelectorAll('form').forEach(f=>f.addEventListener('submit',e=>{e.preventDefault();if(savingConversation||!foreground)return;unlockSpeech();const i=+f.dataset.side,text=drafts[i].trim();if(i===0)farKeyboard?.close();if(!text)return;if(!loaded()){openSettings();return;}drafts[i]='';const input=document.querySelector('#input'+i);input.value='';input.setSelectionRange(0,0);void translateTurn(selected[i],text,epoch);}));
  app.querySelectorAll('.gear').forEach(b=>b.onclick=openSettings);app.querySelectorAll('.mic').forEach(b=>b.onclick=toggleMic);app.querySelectorAll('.erase').forEach(b=>b.onclick=requestClear);app.querySelectorAll('.auto-speaker').forEach(b=>b.onclick=toggleSpeechAuto);
  updateHistory();setStatus(loaded()?t('offline'):t('need'));updateButtons();
 }
@@ -118,7 +120,7 @@ function updateHistory(){
  }
 }
 function setStatus(message){for(const el of app.querySelectorAll('.selector')){let span=el.querySelector('.status');if(!span){span=document.createElement('small');span.className='status';el.append(span);}span.textContent=message;}}
-function updateButtons(){app.querySelectorAll('.auto-speaker').forEach(b=>{b.innerHTML=speakerIcon(!speechAuto);b.classList.toggle('enabled',speechAuto);b.setAttribute('aria-pressed',String(speechAuto));b.setAttribute('aria-label',speechAuto?t('autoOn'):t('autoOff'));b.title=speechAuto?t('autoOn'):t('autoOff');});app.querySelectorAll('.mic').forEach(b=>{b.textContent='🎙';b.classList.toggle('live',listening);b.disabled=starting||stopping||savingConversation;b.setAttribute('aria-pressed',String(listening));b.setAttribute('aria-label',listening?t('stop'):t('start'));});app.querySelectorAll('select').forEach(e=>e.disabled=savingConversation||listening||starting||stopping||busy>0);app.querySelectorAll('.erase').forEach(b=>b.disabled=savingConversation||(saveConversation&&starting));app.querySelectorAll('.gear,.auto-speaker,.send,textarea,.message-speaker').forEach(e=>e.disabled=savingConversation);}
+function updateButtons(){app.querySelectorAll('.auto-speaker').forEach(b=>{b.innerHTML=speakerIcon(!speechAuto);b.classList.toggle('enabled',speechAuto);b.setAttribute('aria-pressed',String(speechAuto));b.setAttribute('aria-label',speechAuto?t('autoOn'):t('autoOff'));b.title=speechAuto?t('autoOn'):t('autoOff');});app.querySelectorAll('.mic').forEach(b=>{b.textContent='🎙';b.classList.toggle('live',listening);b.disabled=stopping||savingConversation||!foreground;b.setAttribute('aria-pressed',String(listening));b.setAttribute('aria-label',micWanted?t('stop'):t('start'));});app.querySelectorAll('select').forEach(e=>e.disabled=savingConversation||listening||starting||stopping||busy>0);app.querySelectorAll('.erase').forEach(b=>b.disabled=savingConversation||(saveConversation&&starting));app.querySelectorAll('.gear,.auto-speaker,.send,textarea,.message-speaker').forEach(e=>e.disabled=savingConversation);}
 async function requestClear(){
  if(savingConversation)return;
  if(!saveConversation){clearConversation();return true;}
@@ -140,16 +142,16 @@ async function requestClear(){
   if(settings.open&&field)field.textContent=t('saveError');
   return false;
  }finally{
-  mic.pauseForExport(false);savingConversation=false;updateButtons();
+  mic.pauseForExport(false);savingConversation=false;updateButtons();if(micWanted&&foreground&&!listening)void startMic();
   controls.forEach(([e,wasDisabled])=>e.disabled=wasDisabled);
  }
 }
 function clearConversation(){
  // A clear must invalidate asynchronous results; model caches and settings
  // are deliberately untouched, and a listening microphone can stay running.
- epoch++;farKeyboard?.close();player.clear();speechTrace=[];renderSpeechTrace();turns=[];drafts=['',''];liveDraft=null;busy=0;mic.discard();speechEngine.reset(Error('Conversation cleared'));mt.reset();asrQueue=Promise.resolve();
+ epoch++;if(starting){startGeneration++;starting=false;mic.stop(false);}farKeyboard?.close();player.clear();speechTrace=[];renderSpeechTrace();turns=[];drafts=['',''];liveDraft=null;busy=0;mic.discard();speechEngine.reset(Error('Conversation cleared'));mt.reset();asrQueue=Promise.resolve();
  for(let i=0;i<2;i++){const field=document.querySelector('#input'+i);if(field)field.value='';}
- updateHistory();updateButtons();setStatus(listening?t('listening'):loaded()?t('offline'):t('need'));
+ updateHistory();updateButtons();setStatus(listening?t('listening'):loaded()?t('offline'):t('need'));if(micWanted&&foreground&&!listening&&!savingConversation)void startMic();
 }
 async function translateTurn(source,text,g){
  if(g!==epoch||!loaded())return;const other=selected.find(v=>v!==source);if(!other)return;
@@ -157,55 +159,99 @@ async function translateTurn(source,text,g){
  try{
   setStatus(source+' → '+other+' · '+(ui==='ru'?'Перевожу':ui==='es'?'Traduciendo':'Translating'));
   const result=await mt.translate(source,other,text);if(g!==epoch)return;turn.translation=result;
-  if(!savingConversation&&speechAuto&&installedVoices.includes(other))void player.speak(other,result,true);
+  if(foreground&&!savingConversation&&speechAuto&&installedVoices.includes(other))void player.speak(other,result,true);
   setStatus(listening?t('listening'):t('offline'));
  }catch(e){if(g===epoch){turn.translationError=true;turn.translation=t('error')+': '+e.message;setStatus(e.message);}}
  finally{if(g===epoch){busy--;updateButtons();updateHistory();}}
 }
 function enqueueSpeech(g,work){
- asrQueue=asrQueue.then(async()=>{if(g===epoch)await work();}).catch(e=>{if(g===epoch)setStatus(e.message);});
+ const a=asrGeneration;
+ asrQueue=asrQueue.then(async()=>{if(g===epoch&&a===asrGeneration)await work(a);}).catch(e=>{if(g===epoch&&a===asrGeneration&&foreground){if(listening&&micWanted)recoverCapture(e);else setStatus(e.message);}});
 }
-function applySpeechResult(result,g){
- if(g!==epoch)return;
+function applySpeechResult(result,g,a){
+ if(g!==epoch||a!==asrGeneration)return;
  for(const item of result.completed||[]){
-  // An unclassified/noise window is not a user interaction or a message.
-  // Continue consuming the next audio windows in the same listening session.
   if(selected.includes(item.lang)&&item.text?.trim())void translateTurn(item.lang,item.text,g);
  }
  liveDraft=selected.includes(result.lang)&&result.text?result:null;updateButtons();updateHistory();
 }
-function captureChunk(pcm,id){
- const g=epoch,turn=micSerial+':'+id+':'+g,languages=[...selected];
- enqueueSpeech(g,async()=>{
-  const result=await call('streamPush',{turn,pcm,languages},[pcm.buffer]);applySpeechResult(result,g);
+function captureChunk(pcm,id,serial){
+ if(!foreground)return;
+ const g=epoch,turn=serial+':'+id+':'+g,languages=[...selected];
+ enqueueSpeech(g,async a=>{
+  const result=await call('streamPush',{turn,pcm,languages},[pcm.buffer]);applySpeechResult(result,g,a);
  });
 }
-function captureEnd(_pcm,id){
- const g=epoch,turn=micSerial+':'+id+':'+g,languages=[...selected];
- enqueueSpeech(g,async()=>applySpeechResult(await call('streamFinish',{turn,languages}),g));
+function captureEnd(_pcm,id,serial){
+ if(!foreground)return;
+ const g=epoch,turn=serial+':'+id+':'+g,languages=[...selected];
+ enqueueSpeech(g,async a=>applySpeechResult(await call('streamFinish',{turn,languages}),g,a));
 }
-async function stopMic(finalize=true){
- if(stopping)return;
- listening=false;stopping=true;updateButtons();
- try{await mic.stop(finalize);setStatus(t('offline'));}
- catch(e){setStatus(e.message);}
+function resetCapture(){
+ asrGeneration++;asrQueue=Promise.resolve();liveDraft=null;
+ if(!installing)speechEngine.reset(Error('Capture paused'));
+ updateHistory();
+}
+function stopMic(finalize=true,preserveIntent=false){
+ if(!preserveIntent)micWanted=false;
+ startGeneration++;const wasStarting=starting;
+ listening=false;starting=false;stopping=true;updateButtons();
+ try{
+  mic.stop(finalize);
+  if(!finalize||wasStarting)resetCapture();
+  setStatus(!foreground&&micWanted?t('paused'):t('offline'));
+ }catch(e){setStatus(e.message);}
  finally{stopping=false;updateButtons();}
 }
-async function toggleMic(){
- unlockSpeech();
- if(starting||stopping||savingConversation)return;
- if(listening){await stopMic();return;}
- if(!loaded()){openSettings();return;}
- starting=true;updateButtons();const g=epoch;micSerial++;
+function recoverCapture(error){
+ // A failed/expired engine request or dead input must not poison the next
+ // utterance. Try a fresh capture/engine once, then expose the failure.
+ if(captureRecovery>0){
+  captureRecovery--;addSpeechTrace({event:'capture-restart'});stopMic(false,true);void startMic();
+ }else{stopMic(false);setStatus(error.message);}
+}
+async function startMic(){
+ if(!foreground||!micWanted||listening||starting||stopping||savingConversation)return;
+ if(!loaded()){micWanted=false;openSettings();return;}
+ const token=++startGeneration,g=epoch,serial=++micSerial;
+ const current=()=>token===startGeneration&&g===epoch&&foreground&&micWanted;
+ starting=true;updateButtons();
  try{
   setStatus(t('loading'));
   await call('prepare',{languages:[...selected]});
-  if(g!==epoch)return;
-  await mic.start(captureEnd,e=>setStatus(e.message),captureChunk);
+  if(!current())return;
+  const started=await mic.start((pcm,id)=>captureEnd(pcm,id,serial),e=>{
+   if(token===startGeneration&&foreground&&micWanted)recoverCapture(e);
+  },(pcm,id)=>captureChunk(pcm,id,serial));
+  if(!current()||!started)return;
   addSpeechTrace({event:'capture',sampleRate:mic.ctx.sampleRate});
   listening=true;setStatus(t('listening'));
- }catch(e){setStatus(e.name==='NotAllowedError'?(ui==='ru'?'Нет доступа к микрофону. Проверьте разрешения Android.':ui==='es'?'Sin permiso de micrófono. Revisá los permisos.':'Microphone permission denied. Check app permissions.'):e.message);}
- finally{starting=false;updateButtons();}
+ }catch(e){
+  if(current()){
+   micWanted=false;mic.stop(false);
+   setStatus(e.name==='NotAllowedError'?(ui==='ru'?'Нет доступа к микрофону. Проверьте разрешения Android.':ui==='es'?'Sin permiso de micrófono. Revisá los permisos.':'Microphone permission denied. Check app permissions.'):e.message);
+  }
+ }finally{if(token===startGeneration){starting=false;updateButtons();}}
+}
+async function toggleMic(){
+ unlockSpeech();
+ if(stopping||savingConversation||!foreground)return;
+ if(micWanted||listening||starting){stopMic();return;}
+ micWanted=true;captureRecovery=1;await startMic();
+}
+function onForeground(active){
+ foreground=active;
+ addSpeechTrace({event:active?'foreground':'background'});
+ if(!active){
+  farKeyboard?.close();player.suspend();mt.suspend();
+  // Discard only the unfinished audio/draft. Completed conversation and queued
+  // translations survive. Capture is never active in the background.
+  stopMic(false,true);
+ }else{
+  mt.resume();captureRecovery=1;updateButtons();
+  if(micWanted)void startMic();
+  else setStatus(loaded()?t('offline'):t('need'));
+ }
 }
 function openSettings(){
  if(busy>0||starting||stopping||savingConversation)return;farKeyboard?.close();player.clear();if(listening)void stopMic();
@@ -215,7 +261,7 @@ function openSettings(){
  const pairs=document.querySelector('#pairs');for(const p of [['ru','es'],['ru','en'],['es','en']]){
   const row=document.createElement('div');row.className='pack';const label=document.createElement('span');label.textContent=languages[p[0]]+' ↔ '+languages[p[1]];
   const b=document.createElement('button');b.textContent=installed.includes(pairKey(...p))?t('repair'):t('install');
-  b.onclick=async()=>{for(const btn of settings.querySelectorAll('button,select'))btn.disabled=true;setStatus(t('loading'));document.querySelector('#download-status').textContent=t('loading');try{await call('install',{languages:p});installed=[...new Set([...installed,pairKey(...p)])];save('installed',installed);render();openSettings();}catch(e){document.querySelector('#download-status').textContent=e.message;for(const btn of settings.querySelectorAll('button,select'))btn.disabled=false;}};
+  b.onclick=async()=>{installing=true;for(const btn of settings.querySelectorAll('button,select'))btn.disabled=true;setStatus(t('loading'));document.querySelector('#download-status').textContent=t('loading');try{await call('install',{languages:p});installed=[...new Set([...installed,pairKey(...p)])];save('installed',installed);render();openSettings();}catch(e){document.querySelector('#download-status').textContent=e.message;for(const btn of settings.querySelectorAll('button,select'))btn.disabled=false;}finally{installing=false;}};
   row.append(label,b);pairs.append(row);
  }
  const voiceRows=document.querySelector('#voices');
@@ -241,4 +287,4 @@ app.addEventListener('click',e=>{
  if(farKeyboard?.visible&&!e.composedPath().includes(farKeyboard.container)&&!e.composedPath().includes(farKeyboard.input.closest('form')))farKeyboard.close();
 });
 render();void refreshVoices().catch(e=>setStatus(t('ttsError')+': '+e.message));
-document.addEventListener("visibilitychange",()=>{if(document.hidden){farKeyboard?.close();player.clear();if(listening)void stopMic();}});
+bindForeground(onForeground);if(!foreground)mt.suspend();
